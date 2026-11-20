@@ -22,8 +22,8 @@
   <text class="lt" x="{{add .X 14}}" y="28">{{.Title}}</text>
   {{if .Empty}}<text class="gt" x="{{add .X 14}}" y="84">Nothing to show here.</text>{{end}}
   {{end}}
-  {{/* Lines go under the cards, so a route that crosses a lane passes behind what it does not stop at. */}}
-  {{range .Paths}}{{if .D}}<path class="route{{if .Dim}} dim{{end}}" d="{{.D}}" fill="none" stroke="{{.Color}}" stroke-linecap="round"/>{{end}}{{end}}
+  {{/* Lines go under the cards, so a route that crosses a lane passes behind what it does not stop at. The highlighted route is the exception: it is drawn over them, further down. */}}
+  {{range .Paths}}{{if and .D (not .Top)}}<path class="route{{if .Dim}} dim{{end}}" d="{{.D}}" fill="none" stroke="{{.Color}}" stroke-linecap="round"/>{{end}}{{end}}
   {{range .Lanes}}{{range .Groups}}
   {{if .Label}}<text class="gt" x="{{.X}}" y="{{add .Y 14}}">{{.Label}}</text>{{end}}
   {{range .Nodes}}
@@ -34,6 +34,7 @@
     <text class="nb" x="{{add .X (add .W -14)}}" y="{{add .Y 41}}">{{.Count}}</text>
   </g></a>
   {{end}}{{end}}{{end}}
+  {{range .Paths}}{{if and .D .Top}}<path class="route top" d="{{.D}}" fill="none" stroke="{{.Color}}" stroke-linecap="round"/>{{end}}{{end}}
   {{range .Paths}}<g{{if .Dim}} class="dim"{{end}}>{{$c := .Color}}{{range .Markers}}<circle cx="{{.X}}" cy="{{.Y}}" r="8" fill="{{$c}}"/><text class="mk" x="{{.X}}" y="{{add .Y 3}}">{{.N}}</text>{{end}}</g>{{end}}
 </svg>
 </div>

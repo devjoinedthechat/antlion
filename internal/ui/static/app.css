@@ -337,6 +337,7 @@ details.adv .inner { display: grid; gap: 18px; margin-top: 16px; }
 .map .more .nb { fill: var(--faint); }
 .map .route { stroke-width: 1.75; opacity: 0.8; }
 .map .route:hover { stroke-width: 3; opacity: 1; }
+.map .route.top { stroke-width: 2.5; opacity: 1; pointer-events: none; }
 .map .dim { opacity: 0.14; }
 .map .mk { font: 700 10px var(--font); text-anchor: middle; fill: #14110a; }
 .map a:hover rect { stroke: var(--text); }

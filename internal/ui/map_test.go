@@ -140,7 +140,7 @@ func TestBuildMapDrawsOnlyTheNewestRoutesAndFocusesOne(t *testing.T) {
 		}
 	}
 	last := f.Paths[len(f.Paths)-1]
-	if lit != 1 || last.Dim || last.Color != pathColors[1] || !f.Visitors[1].Focus || f.Visitors[0].Focus {
+	if lit != 1 || last.Dim || !last.Top || last.Color != pathColors[1] || !f.Visitors[1].Focus || f.Visitors[0].Focus {
 		t.Fatalf("focus on route 2: %d lit, last drawn %+v", lit, last)
 	}
 	opt.Focus = 99
@@ -287,6 +287,9 @@ func TestMapPage(t *testing.T) {
 
 	// Options keep each other's settings, and a place card links to its traps.
 	_, body = s.get("/map?window=24h&view=places&show=touched&route=1")
+	if strings.Index(body, `class="route top"`) < strings.LastIndex(body, "<rect x=") {
+		t.Error("the highlighted route must be drawn after the cards, so it lies on top of them")
+	}
 	for _, want := range []string{`href="/map?show=touched&amp;view=places&amp;window=30d"`, `href="/map?view=places&amp;window=24h"`, "Show all routes", "Highlighted", `href="/traps?place=deploy&#43;repo"`, "1 trap · 1 touched"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("map with options lacks %q", want)

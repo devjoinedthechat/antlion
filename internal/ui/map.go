@@ -90,6 +90,8 @@ type mapPath struct {
 	D       string
 	Markers []mapMarker
 	Dim     bool
+	// Top marks the highlighted route, which is drawn over the cards.
+	Top bool
 }
 
 type mapVisitor struct {
@@ -437,7 +439,7 @@ func buildMap(traps []domain.TrapSummary, bites []domain.Bite, opt mapOptions) m
 	}
 	for i, tr := range routes {
 		color := pathColors[i]
-		p := mapPath{Color: color, Dim: opt.Focus != 0 && opt.Focus != i+1}
+		p := mapPath{Color: color, Dim: opt.Focus != 0 && opt.Focus != i+1, Top: opt.Focus == i+1}
 		vis := mapVisitor{N: i + 1, Color: color, Source: tr.label, Client: tr.client, Bites: tr.bites, First: tr.first, Last: tr.last, Focus: opt.Focus == i+1}
 		// Each route is nudged a few pixels so two that share a hop stay
 		// tellable apart.
