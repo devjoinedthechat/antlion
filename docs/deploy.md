@@ -16,7 +16,7 @@ Most flags can also be set through an environment variable: `ANTLION_DB`, `ANTLI
 
 | Listener | Serves | Who should reach it |
 |---|---|---|
-| `--collector` | bait addresses only: `/t/…`, `/m/…` | anything that might touch a trap |
+| `--collector` | bait addresses only | anything that might touch a trap |
 | `--manage` | the API under `/v1` and the dashboard | your team |
 
 The management listener binds to localhost by default. Reach it over a VPN or an authenticated proxy. Do not put it on the same public host name as the collector.
@@ -26,6 +26,12 @@ The management listener binds to localhost by default. Reach it over a VPN or an
 antlion serves plain HTTP. Put a TLS-terminating proxy in front of the collector and set `--public-url` to the `https://` address, because that URL is written into every trap.
 
 Changing `--public-url` later changes what new renders say. Traps already planted keep pointing at the old address.
+
+Have the proxy send `X-Forwarded-Proto`. A maze writes links back to itself and uses that header to choose `https`.
+
+## Your own host names
+
+Any host name that reaches the collector works as a bait address, because a trap is recognised by its token and not by the host. Point `files.yourcompany.com` at the collector, then create traps with `--param base=https://files.yourcompany.com`.
 
 ## Behind a proxy
 
@@ -54,6 +60,8 @@ antlion serve --trusted-proxies 10.0.0.0/8,192.168.0.0/16 ...
    ```
 
 `--dns-a` is the address returned for trap names. Point it at the collector so that a web request following the lookup is recorded too.
+
+`--dns-zone` takes several zones, comma-separated. The first is the default; a trap picks another with `--param zone=`.
 
 Port 53 needs root or the `CAP_NET_BIND_SERVICE` capability on Linux.
 

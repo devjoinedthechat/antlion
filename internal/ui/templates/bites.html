@@ -1,5 +1,14 @@
 {{define "title"}}Bites · antlion{{end}}
 {{define "content"}}
-<h1>Bites</h1>
+<div class="head">
+  <div><h1>Bites</h1><p class="sub">Every touch of a trap, newest first. Open a row to see the full request.</p></div>
+</div>
+<nav class="chips" aria-label="Filter bites by channel">
+  <a class="chip" href="/bites"{{if eq .Filter ""}} aria-current="true"{{end}}>All</a>
+  <a class="chip" href="/bites?channel=tool"{{if eq .Filter "tool"}} aria-current="true"{{end}}>Tool calls</a>
+  <a class="chip" href="/bites?channel=http"{{if eq .Filter "http"}} aria-current="true"{{end}}>Web requests</a>
+  <a class="chip" href="/bites?channel=dns"{{if eq .Filter "dns"}} aria-current="true"{{end}}>DNS lookups</a>
+  <a class="chip" href="/bites?channel=maze"{{if eq .Filter "maze"}} aria-current="true"{{end}}>Maze</a>
+</nav>
 {{template "bites" .Bites}}
 {{end}}

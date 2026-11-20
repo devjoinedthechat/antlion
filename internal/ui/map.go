@@ -16,7 +16,7 @@ import (
 // plain server-rendered SVG, so it needs no script.
 
 const (
-	mapW      = 1100
+	mapW      = 1080
 	laneW     = 255
 	laneGap   = 20
 	laneTop   = 64
@@ -319,5 +319,5 @@ func (u *UI) mapPage(w http.ResponseWriter, r *http.Request, p domain.Project) {
 	view := buildMap(traps, bites, now, now.Add(-span))
 	view.Window = window
 	view.Windows = []string{"24h", "7d", "30d"}
-	u.render(w, r, "map", 200, page{Project: &p, Map: &view})
+	u.render(w, r, "map", 200, page{Project: &p, Section: "map", Map: &view})
 }

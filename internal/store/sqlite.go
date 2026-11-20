@@ -305,6 +305,10 @@ func (s *SQLite) ListBites(ctx context.Context, projectID string, f BiteFilter) 
 		q += ` AND trap_id=?`
 		args = append(args, f.TrapID)
 	}
+	if f.Channel != "" {
+		q += ` AND channel=?`
+		args = append(args, string(f.Channel))
+	}
 	if !f.Before.IsZero() {
 		q += ` AND at<?`
 		args = append(args, ms(f.Before))
@@ -332,6 +336,28 @@ func (s *SQLite) ListBites(ctx context.Context, projectID string, f BiteFilter) 
 			}
 		}
 		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) BiteHistogram(ctx context.Context, projectID string, since time.Time, bucket time.Duration) (map[time.Time]int, error) {
+	width := bucket.Milliseconds()
+	if width <= 0 {
+		return nil, fmt.Errorf("bucket must be positive")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT (at/?)*?, COUNT(*) FROM bites WHERE project_id=? AND at>=? GROUP BY 1`, width, width, projectID, ms(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[time.Time]int{}
+	for rows.Next() {
+		var start int64
+		var n int
+		if err := rows.Scan(&start, &n); err != nil {
+			return nil, err
+		}
+		out[fromMS(start)] = n
 	}
 	return out, rows.Err()
 }

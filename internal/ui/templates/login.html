@@ -1,11 +1,14 @@
 {{define "title"}}Sign in · antlion{{end}}
 {{define "content"}}
-<h1>antlion</h1>
-<form class="stack" method="post" action="/login">
-  <label>API key
-    <input type="password" name="key" autocomplete="current-password" required autofocus>
-  </label>
-  <div><button>Sign in</button></div>
-  <p class="muted">The key was printed once, the first time the server started.</p>
-</form>
+<div class="signin"><div class="box">
+  <div class="brand">{{icon "mark"}}antlion</div>
+  {{if .Flash}}<p class="flash err" role="alert">{{.Flash}}</p>{{end}}
+  <form method="post" action="/login">
+    <label class="field"><span>API key</span>
+      <input type="password" name="key" autocomplete="current-password" required autofocus>
+    </label>
+    <button class="btn primary">Sign in</button>
+  </form>
+  <p class="hint">The key was printed once, the first time the server started.</p>
+</div></div>
 {{end}}

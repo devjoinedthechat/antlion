@@ -247,3 +247,35 @@ func TestOpenUpgradesAnOlderDatabase(t *testing.T) {
 		s.Close()
 	}
 }
+
+func TestBiteHistogramAndChannelFilter(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	p, tr := seed(t, s)
+	day := 24 * time.Hour
+	base := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+	add := func(at time.Time, ch domain.Channel) {
+		if err := s.RecordBite(ctx, domain.Bite{ID: domain.NewID("bit"), TrapID: tr.ID, ProjectID: p.ID, At: at, Channel: ch}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(base.Add(-time.Minute), domain.ChannelHTTP) // the day before the window
+	add(base, domain.ChannelHTTP)
+	add(base.Add(23*time.Hour+59*time.Minute), domain.ChannelDNS)
+	add(base.Add(2*day+time.Hour), domain.ChannelTool)
+
+	got, err := s.BiteHistogram(ctx, p.ID, base, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[base] != 2 || got[base.Add(2*day)] != 1 {
+		t.Fatalf("histogram = %v", got)
+	}
+	if other, _ := s.BiteHistogram(ctx, "prj_other", base, day); len(other) != 0 {
+		t.Fatalf("another project sees the histogram: %v", other)
+	}
+	dns, err := s.ListBites(ctx, p.ID, BiteFilter{Channel: domain.ChannelDNS})
+	if err != nil || len(dns) != 1 || dns[0].Channel != domain.ChannelDNS {
+		t.Fatalf("channel filter: %+v %v", dns, err)
+	}
+}

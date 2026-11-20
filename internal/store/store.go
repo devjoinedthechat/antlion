@@ -14,9 +14,10 @@ var ErrNotFound = errors.New("not found")
 
 // BiteFilter narrows ListBites.
 type BiteFilter struct {
-	TrapID string
-	Before time.Time // zero means now
-	Limit  int       // zero means 100
+	TrapID  string
+	Channel domain.Channel // empty means every channel
+	Before  time.Time      // zero means now
+	Limit   int            // zero means 100
 }
 
 // Store is everything antlion needs from its database.
@@ -36,6 +37,9 @@ type Store interface {
 	// a bite can never be saved without its alerts or the other way round.
 	RecordBite(ctx context.Context, b domain.Bite, alerts []domain.Alert) error
 	ListBites(ctx context.Context, projectID string, f BiteFilter) ([]domain.Bite, error)
+	// BiteHistogram counts bites per bucket from since onwards. The keys
+	// are bucket start times; empty buckets are absent.
+	BiteHistogram(ctx context.Context, projectID string, since time.Time, bucket time.Duration) (map[time.Time]int, error)
 
 	CreateSink(ctx context.Context, s domain.Sink) error
 	ListSinks(ctx context.Context, projectID string) ([]domain.Sink, error)

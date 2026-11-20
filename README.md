@@ -37,10 +37,12 @@ antlion bites
 ```
 
 ```
-2026-11-20T01:32:14Z  http  127.0.0.1  curl  trp_c62abf7b…  GET /t/…/v1/invoices (fake key used)
+2026-11-20T01:32:14Z  http  127.0.0.1  curl  trp_c62abf7b…  GET /v2/tenants/ae913001-…/v1/invoices (fake key used)
 ```
 
 The dashboard is at `http://127.0.0.1:8081`. Sign in with the same key.
+
+![antlion dashboard](docs/dashboard.png)
 
 ## Trap kinds
 
@@ -53,9 +55,17 @@ The dashboard is at `http://127.0.0.1:8081`. Sign in with the same key.
 | `dns` | a host name | a lookup of the name, even with web traffic blocked |
 | `maze` | an address serving endless believable folders, slowly | every page crawled |
 
-A trap carries a 26-character token and nothing else. No API key ever sits in an agent's environment.
+A trap carries a token and nothing else. No API key ever sits in an agent's environment.
+
+Bait has no fixed shape. Each trap gets its own ordinary-looking address, with the token written as a UUID, and its own wording. You can put it on your own domain, choose the path, and name a honey tool in the style of the agent's real tools.
 
 See [docs/traps.md](docs/traps.md) for the options of each kind.
+
+## The map
+
+Say where each trap is planted and the dashboard draws your environment: traps grouped by place, lit when bitten, with a line for each visitor's route from trap to trap. Separate alerts read as one intrusion.
+
+![antlion map](docs/map.png)
 
 ## Honey tools in your agent
 
@@ -99,6 +109,16 @@ if (honey.handles(call.name)) {
 The SDKs live in [sdk/python](sdk/python) and [sdk/typescript](sdk/typescript) and have no dependencies. Install them from those folders.
 
 The caller gets a believable fake result. A failed report is logged and never raised, so the agent cannot tell the tool is a trap.
+
+### Stopping a hijacked run
+
+Detection can end the run on the spot. The call is always reported first.
+
+| Where | How |
+|---|---|
+| Python | `HoneyTools.load(..., halt=True)` raises `HoneyToolCalled`; `on_call=` runs your own function |
+| TypeScript | `{ halt: true }` throws `HoneyToolCalled`; `onCall` runs your own function |
+| MCP | `antlion mcp --on-call 'kill "$AGENT_PID"'` runs a command with `ANTLION_TOOL` and `ANTLION_SESSION` set |
 
 ## Alerts
 

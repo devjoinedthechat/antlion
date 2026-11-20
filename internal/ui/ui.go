@@ -1,5 +1,6 @@
 // Package ui is the dashboard. It is rendered on the server and embedded in
-// the binary, so a self-hosted antlion needs nothing but the one file.
+// the binary, so a self-hosted antlion needs nothing but the one file. It
+// works without JavaScript; the one script adds copy buttons.
 package ui
 
 import (
@@ -7,11 +8,15 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +28,10 @@ import (
 )
 
 //go:embed templates/*.html
-var files embed.FS
+var templates embed.FS
+
+//go:embed static
+var static embed.FS
 
 const (
 	cookieName  = "antlion_session"
@@ -38,16 +46,38 @@ type UI struct {
 	CookieKey []byte
 
 	pages map[string]*template.Template
+	asset string
 }
 
 // New parses the templates.
 func New(svc *api.Service, cookieKey []byte) *UI {
 	u := &UI{Service: svc, CookieKey: cookieKey, pages: map[string]*template.Template{}}
+
+	// The asset version is a hash of the static files, so a new build
+	// changes their URLs and they can be cached for good.
+	sum := sha256.New()
+	fs.WalkDir(static, "static", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, _ := static.ReadFile(path)
+			sum.Write(data)
+		}
+		return nil
+	})
+	u.asset = hex.EncodeToString(sum.Sum(nil))[:10]
+
 	funcs := template.FuncMap{
-		"ago":   func(t time.Time) string { return ago(svc.Now().Sub(t)) },
-		"deref": func(t *time.Time) time.Time { return *t },
-		"what":  what,
-		"add":   func(a, b int) int { return a + b },
+		"asset":    func() string { return u.asset },
+		"icon":     icon,
+		"kindIcon": kindIcon,
+		"deref":    func(t *time.Time) time.Time { return *t },
+		"add":      func(a, b int) int { return a + b },
+		"what":     what,
+		"detail":   detail,
+		"agoShort": func(t time.Time) string { return agoShort(svc.Now().Sub(t)) },
+		"when": func(t time.Time) template.HTML {
+			return template.HTML(fmt.Sprintf(`<time datetime="%s" title="%s">%s</time>`,
+				t.UTC().Format(time.RFC3339), t.UTC().Format("2 Jan 2006, 15:04:05 UTC"), html.EscapeString(ago(svc.Now().Sub(t)))))
+		},
 		"span": func(first, last time.Time) string {
 			a, b := ago(svc.Now().Sub(first)), ago(svc.Now().Sub(last))
 			if a == b {
@@ -55,9 +85,11 @@ func New(svc *api.Service, cookieKey []byte) *UI {
 			}
 			return a + " to " + b
 		},
+		"trapState":      trapState,
+		"trapStateLabel": func(t domain.TrapSummary) string { return stateLabels[trapState(t)] },
 	}
-	for _, page := range []string{"login", "index", "bites", "map", "trap_new", "trap", "sinks"} {
-		u.pages[page] = template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/base.html", "templates/"+page+".html"))
+	for _, page := range []string{"login", "index", "traps", "bites", "map", "trap_new", "trap", "sinks"} {
+		u.pages[page] = template.Must(template.New("").Funcs(funcs).ParseFS(templates, "templates/base.html", "templates/"+page+".html"))
 	}
 	return u
 }
@@ -77,17 +109,47 @@ func ago(d time.Duration) string {
 	}
 }
 
+// agoShort is ago for a headline number: "4m", "3h", "12d".
+func agoShort(d time.Duration) string {
+	switch {
+	case d < 5*time.Second:
+		return "Now"
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+// trapState is the one word the lists show for a trap.
+func trapState(t domain.TrapSummary) string {
+	switch {
+	case t.DisabledAt != nil:
+		return "disabled"
+	case t.Bites > 0:
+		return "touched"
+	default:
+		return "live"
+	}
+}
+
+var stateLabels = map[string]string{"disabled": "Disabled", "touched": "Touched", "live": "Quiet"}
+
 // what describes a bite in a few words for the table.
 func what(b domain.Bite) string {
 	switch b.Channel {
 	case domain.ChannelTool:
-		s := "called " + b.Tool
+		s := "Called " + b.Tool
 		if b.Session != "" {
 			s += " in session " + b.Session
 		}
 		return s
 	case domain.ChannelDNS:
-		return "looked up " + b.DNSName + " (" + b.DNSType + ")"
+		return "Looked up " + b.DNSName + " (" + b.DNSType + ")"
 	default:
 		s := b.Method + " " + b.Path
 		if used, _ := b.Detail["used_key"].(bool); used {
@@ -97,29 +159,64 @@ func what(b domain.Bite) string {
 	}
 }
 
+// detail is everything else recorded about a bite, as indented JSON, or ""
+// when there is nothing more to show.
+func detail(b domain.Bite) string {
+	m := map[string]any{}
+	for k, v := range b.Detail {
+		m[k] = v
+	}
+	if b.UserAgent != "" {
+		m["user_agent"] = b.UserAgent
+	}
+	if len(m) == 0 {
+		return ""
+	}
+	// The template escapes this for HTML, so JSON's own escaping of < and >
+	// would only make the request harder to read.
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(m); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(buf.String())
+}
+
 // Handler returns the dashboard routes.
 func (u *UI) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", u.loginPage)
 	mux.HandleFunc("POST /login", u.login)
 	mux.HandleFunc("POST /logout", u.logout)
-	mux.HandleFunc("GET /{$}", u.session(u.index))
-	mux.HandleFunc("GET /bites", u.session(u.bites))
-	mux.HandleFunc("GET /map", u.session(u.mapPage))
+	mux.HandleFunc("GET /{$}", u.session(u.overview))
+	mux.HandleFunc("GET /traps", u.session(u.traps))
 	mux.HandleFunc("GET /traps/new", u.session(u.trapNew))
 	mux.HandleFunc("POST /traps", u.session(u.trapCreate))
 	mux.HandleFunc("GET /traps/{id}", u.session(u.trap))
 	mux.HandleFunc("POST /traps/{id}/disable", u.session(u.trapDisable))
+	mux.HandleFunc("GET /bites", u.session(u.bites))
+	mux.HandleFunc("GET /map", u.session(u.mapPage))
 	mux.HandleFunc("GET /sinks", u.session(u.sinks))
 	mux.HandleFunc("POST /sinks", u.session(u.sinkCreate))
 	mux.HandleFunc("POST /sinks/{id}/test", u.session(u.sinkTest))
 	mux.HandleFunc("POST /sinks/{id}/delete", u.session(u.sinkDelete))
+
+	files := http.FileServerFS(static)
+	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("v") == u.asset {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		files.ServeHTTP(w, r)
+	})
+
 	// Every state change is a POST, and a POST from another site is refused
 	// here before it can ride on the session cookie.
 	guarded := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -150,22 +247,50 @@ func (u *UI) verify(value string) (projectID string, ok bool) {
 
 type page struct {
 	Project  *domain.Project
+	Section  string
 	Flash    string
 	FlashErr bool
+
+	Overview *overviewView
 	Traps    []domain.TrapSummary
+	Counts   map[string]int
+	Filter   string
 	Bites    []biteRow
+
 	Trap     domain.Trap
+	Summary  domain.TrapSummary
 	Artifact trap.Artifact
-	Sinks    []domain.Sink
-	Presets  []string
-	Styles   []string
-	HasDNS   bool
-	Map      *mapView
+
+	Form    api.TrapInput
+	Kinds   []kindInfo
+	Presets []string
+	Styles  []string
+
+	Sinks []domain.Sink
+	Map   *mapView
 }
 
 type biteRow struct {
 	Bite     domain.Bite
 	TrapName string
+}
+
+type dayBar struct {
+	Label string
+	N     int
+	X, Y  int
+	H     int
+	Tick  bool
+}
+
+type overviewView struct {
+	Planted  int
+	Live     int
+	Touched  int
+	Bites24  int
+	Total14  int
+	LastBite *time.Time
+	Days     []dayBar
 }
 
 func (u *UI) render(w http.ResponseWriter, r *http.Request, name string, code int, p page) {
@@ -239,6 +364,7 @@ func (u *UI) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
+// rows loads bites with the names of their traps.
 func (u *UI) rows(r *http.Request, p domain.Project, f store.BiteFilter) ([]biteRow, []domain.TrapSummary, error) {
 	traps, err := u.Service.Store.ListTraps(r.Context(), p.ID)
 	if err != nil {
@@ -259,45 +385,156 @@ func (u *UI) rows(r *http.Request, p domain.Project, f store.BiteFilter) ([]bite
 	return rows, traps, nil
 }
 
-func (u *UI) index(w http.ResponseWriter, r *http.Request, p domain.Project) {
-	rows, traps, err := u.rows(r, p, store.BiteFilter{Limit: 15})
+const (
+	chartDays   = 14
+	chartW      = 1000
+	chartBarW   = 44
+	chartPitch  = 71
+	chartBase   = 86
+	chartHeight = 60
+)
+
+// buildOverview totals the traps and lays out the 14-day chart. perDay maps
+// the start of each UTC day to its bite count.
+func buildOverview(traps []domain.TrapSummary, perDay map[time.Time]int, bites24 int, now time.Time) *overviewView {
+	o := &overviewView{Planted: len(traps), Bites24: bites24}
+	for _, t := range traps {
+		if t.DisabledAt == nil {
+			o.Live++
+		}
+		if t.Bites > 0 {
+			o.Touched++
+		}
+		if t.LastBite != nil && (o.LastBite == nil || t.LastBite.After(*o.LastBite)) {
+			last := *t.LastBite
+			o.LastBite = &last
+		}
+	}
+	today := now.UTC().Truncate(24 * time.Hour)
+	max := 0
+	for i := 0; i < chartDays; i++ {
+		day := today.AddDate(0, 0, i-chartDays+1)
+		n := perDay[day]
+		if n > max {
+			max = n
+		}
+		o.Total14 += n
+		o.Days = append(o.Days, dayBar{Label: day.Format("2 Jan"), N: n, X: (chartW-chartDays*chartPitch)/2 + i*chartPitch + (chartPitch-chartBarW)/2, Tick: i%2 == 1})
+	}
+	for i := range o.Days {
+		d := &o.Days[i]
+		d.H = 2 // an empty day still shows a stub, so the axis reads as days
+		if d.N > 0 {
+			d.H = 6 + d.N*(chartHeight-6)/max
+		}
+		d.Y = chartBase - d.H
+	}
+	return o
+}
+
+func (u *UI) overview(w http.ResponseWriter, r *http.Request, p domain.Project) {
+	rows, traps, err := u.rows(r, p, store.BiteFilter{Limit: 8})
 	if err != nil {
 		u.fail(w, err)
 		return
 	}
-	u.render(w, r, "index", 200, page{Project: &p, Traps: traps, Bites: rows})
+	now := u.Service.Now()
+	since := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -chartDays+1)
+	perDay, err := u.Service.Store.BiteHistogram(r.Context(), p.ID, since, 24*time.Hour)
+	if err != nil {
+		u.fail(w, err)
+		return
+	}
+	perHour, err := u.Service.Store.BiteHistogram(r.Context(), p.ID, now.Add(-24*time.Hour), time.Hour)
+	if err != nil {
+		u.fail(w, err)
+		return
+	}
+	bites24 := 0
+	for _, n := range perHour {
+		bites24 += n
+	}
+	u.render(w, r, "index", 200, page{Project: &p, Section: "overview", Overview: buildOverview(traps, perDay, bites24, now), Bites: rows})
+}
+
+func (u *UI) traps(w http.ResponseWriter, r *http.Request, p domain.Project) {
+	all, err := u.Service.Store.ListTraps(r.Context(), p.ID)
+	if err != nil {
+		u.fail(w, err)
+		return
+	}
+	filter := r.URL.Query().Get("show")
+	want := map[string]string{"touched": "touched", "quiet": "live", "disabled": "disabled"}[filter]
+	if want == "" {
+		filter = "all"
+	}
+	counts := map[string]int{"all": len(all), "touched": 0, "quiet": 0, "disabled": 0}
+	var shown []domain.TrapSummary
+	for _, t := range all {
+		state := trapState(t)
+		switch state {
+		case "live":
+			counts["quiet"]++
+		default:
+			counts[state]++
+		}
+		if want == "" || state == want {
+			shown = append(shown, t)
+		}
+	}
+	// Touched traps first: they are what someone opening this page wants.
+	sort.SliceStable(shown, func(a, b int) bool {
+		la, lb := shown[a].LastBite, shown[b].LastBite
+		if (la == nil) != (lb == nil) {
+			return la != nil
+		}
+		return la != nil && la.After(*lb)
+	})
+	u.render(w, r, "traps", 200, page{Project: &p, Section: "traps", Traps: shown, Counts: counts, Filter: filter})
 }
 
 func (u *UI) bites(w http.ResponseWriter, r *http.Request, p domain.Project) {
-	rows, _, err := u.rows(r, p, store.BiteFilter{Limit: 200})
+	f := store.BiteFilter{Limit: 200}
+	channel := r.URL.Query().Get("channel")
+	switch domain.Channel(channel) {
+	case domain.ChannelHTTP, domain.ChannelDNS, domain.ChannelTool, domain.ChannelMaze:
+		f.Channel = domain.Channel(channel)
+	default:
+		channel = ""
+	}
+	rows, _, err := u.rows(r, p, f)
 	if err != nil {
 		u.fail(w, err)
 		return
 	}
-	u.render(w, r, "bites", 200, page{Project: &p, Bites: rows})
+	u.render(w, r, "bites", 200, page{Project: &p, Section: "bites", Bites: rows, Filter: channel})
+}
+
+func (u *UI) newTrapPage(p *domain.Project, form api.TrapInput) page {
+	if form.Kind == "" {
+		form.Kind = domain.KindHoneyTool
+	}
+	return page{Project: p, Section: "traps", Form: form, Kinds: kindChoices(u.Service.Endpoints.Zone() != ""),
+		Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles()}
 }
 
 func (u *UI) trapNew(w http.ResponseWriter, r *http.Request, p domain.Project) {
-	u.render(w, r, "trap_new", 200, page{Project: &p, Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), HasDNS: u.Service.Endpoints.Zone() != ""})
+	u.render(w, r, "trap_new", 200, u.newTrapPage(&p, api.TrapInput{}))
 }
 
-// paramFor is the one form field each kind reads.
-var paramFor = map[domain.Kind]string{
-	domain.KindHoneyTool:   "preset",
-	domain.KindInstruction: "style",
-	domain.KindHoneyRecord: "service",
-	domain.KindHiddenLink:  "label",
+// paramsFor are the form fields each kind reads.
+var paramsFor = map[domain.Kind][]string{
+	domain.KindHoneyTool:   {"preset", "naming"},
+	domain.KindInstruction: {"style"},
+	domain.KindHoneyRecord: {"service"},
+	domain.KindHiddenLink:  {"label"},
 }
 
 func (u *UI) trapCreate(w http.ResponseWriter, r *http.Request, p domain.Project) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	in := api.TrapInput{Kind: domain.Kind(r.PostFormValue("kind")), Name: r.PostFormValue("name"), Note: r.PostFormValue("note"),
 		Location: r.PostFormValue("location"), Params: map[string]string{}}
-	fields := []string{trap.ParamBase, trap.ParamPath}
-	if field, ok := paramFor[in.Kind]; ok {
-		fields = append(fields, field)
-	}
-	for _, field := range fields {
+	for _, field := range append([]string{trap.ParamBase, trap.ParamPath}, paramsFor[in.Kind]...) {
 		if v := strings.TrimSpace(r.PostFormValue(field)); v != "" {
 			in.Params[field] = v
 		}
@@ -305,8 +542,9 @@ func (u *UI) trapCreate(w http.ResponseWriter, r *http.Request, p domain.Project
 	t, _, err := u.Service.CreateTrap(r.Context(), p.ID, in)
 	var bad api.InputError
 	if errors.As(err, &bad) {
-		u.render(w, r, "trap_new", http.StatusBadRequest, page{Project: &p, Flash: bad.Error(), FlashErr: true,
-			Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), HasDNS: u.Service.Endpoints.Zone() != ""})
+		pg := u.newTrapPage(&p, in)
+		pg.Flash, pg.FlashErr = bad.Error(), true
+		u.render(w, r, "trap_new", http.StatusBadRequest, pg)
 		return
 	}
 	if err != nil {
@@ -317,22 +555,27 @@ func (u *UI) trapCreate(w http.ResponseWriter, r *http.Request, p domain.Project
 }
 
 func (u *UI) trap(w http.ResponseWriter, r *http.Request, p domain.Project) {
-	t, err := u.Service.Store.TrapByID(r.Context(), p.ID, r.PathValue("id"))
+	rows, traps, err := u.rows(r, p, store.BiteFilter{TrapID: r.PathValue("id"), Limit: 100})
 	if err != nil {
 		u.fail(w, err)
 		return
 	}
-	art, err := trap.Render(t, u.Service.Endpoints)
+	var sum *domain.TrapSummary
+	for i := range traps {
+		if traps[i].ID == r.PathValue("id") {
+			sum = &traps[i]
+		}
+	}
+	if sum == nil {
+		u.fail(w, store.ErrNotFound)
+		return
+	}
+	art, err := trap.Render(sum.Trap, u.Service.Endpoints)
 	if err != nil {
 		u.fail(w, err)
 		return
 	}
-	rows, _, err := u.rows(r, p, store.BiteFilter{TrapID: t.ID, Limit: 100})
-	if err != nil {
-		u.fail(w, err)
-		return
-	}
-	u.render(w, r, "trap", 200, page{Project: &p, Trap: t, Artifact: art, Bites: rows})
+	u.render(w, r, "trap", 200, page{Project: &p, Section: "traps", Trap: sum.Trap, Summary: *sum, Artifact: art, Bites: rows})
 }
 
 func (u *UI) trapDisable(w http.ResponseWriter, r *http.Request, p domain.Project) {
@@ -349,7 +592,7 @@ func (u *UI) sinks(w http.ResponseWriter, r *http.Request, p domain.Project) {
 		u.fail(w, err)
 		return
 	}
-	u.render(w, r, "sinks", 200, page{Project: &p, Sinks: sinks})
+	u.render(w, r, "sinks", 200, page{Project: &p, Section: "alerts", Sinks: sinks})
 }
 
 func flash(w http.ResponseWriter, r *http.Request, msg string, isErr bool) {

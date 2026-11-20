@@ -1,28 +1,35 @@
 {{define "title"}}Alerts · antlion{{end}}
 {{define "content"}}
-<h1>Alerts</h1>
-{{if .Sinks}}<div class="wrap"><table>
-<thead><tr><th>Kind</th><th>Address</th><th></th></tr></thead>
+<div class="head">
+  <div><h1>Alerts</h1><p class="sub">Where antlion sends word when a trap is bitten. One alert per trap and source a minute.</p></div>
+</div>
+{{if .Sinks}}<div class="panel scroll"><table>
+<thead><tr><th>Kind</th><th>Address</th><th>Added</th><th></th></tr></thead>
 <tbody>{{range .Sinks}}<tr>
-<td><span class="tag">{{.Kind}}</span></td>
-<td><code>{{.URL}}</code></td>
-<td><div class="row" style="justify-content:flex-end">
-<form method="post" action="/sinks/{{.ID}}/test"><button class="quiet">Send test</button></form>
-<form method="post" action="/sinks/{{.ID}}/delete"><button class="danger">Remove</button></form>
+<td><span class="badge">{{.Kind}}</span></td>
+<td><span class="mono">{{.URL}}</span></td>
+<td class="nowrap muted">{{when .CreatedAt}}</td>
+<td class="r"><div style="display:inline-flex;gap:6px">
+<form method="post" action="/sinks/{{.ID}}/test"><button class="btn small">Send test</button></form>
+<form method="post" action="/sinks/{{.ID}}/delete"><button class="btn small danger">Remove</button></form>
 </div></td>
 </tr>{{end}}</tbody></table></div>
-{{else}}<div class="wrap"><p class="empty">No alert destination yet. Bites are still recorded here, but nobody is told.</p></div>{{end}}
+{{else}}<div class="panel empty"><b>No alert destination yet</b><p>Bites are still recorded here, but nobody is told. Add Slack or a webhook below.</p></div>{{end}}
+
 <h2>Add a destination</h2>
+<div class="panel pad">
 <form class="stack" method="post" action="/sinks">
-  <label>Kind
-    <select name="kind"><option value="slack">Slack incoming webhook</option><option value="webhook">Webhook (signed JSON)</option></select>
+  <label class="field"><span>Kind</span>
+    <select name="kind"><option value="slack">Slack incoming webhook</option><option value="webhook">Webhook, signed JSON</option></select>
   </label>
-  <label>Address
+  <label class="field"><span>Address</span>
     <input name="url" type="url" required placeholder="https://hooks.slack.com/services/…">
   </label>
-  <label>Signing secret, webhooks only
+  <label class="field"><span>Signing secret</span>
     <input name="secret" type="password" autocomplete="off" maxlength="256">
+    <small>Webhooks only. Each request then carries an HMAC-SHA256 signature you can verify.</small>
   </label>
-  <div><button>Add</button></div>
+  <div><button class="btn primary">Add destination</button></div>
 </form>
+</div>
 {{end}}

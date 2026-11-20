@@ -102,13 +102,13 @@
     <text class="s" x="428" y="94">Collector</text>
     <rect class="box" x="428" y="104" width="150" height="76" rx="8"/>
     <text class="t" x="442" y="132">HTTP</text>
-    <text class="m" x="442" y="154">/t/{token}</text>
+    <text class="m" x="442" y="154">any path · {id}</text>
     <rect class="box" x="591" y="104" width="150" height="76" rx="8"/>
     <text class="t" x="605" y="132">DNS</text>
     <text class="m" x="605" y="154">*.{token}.zone</text>
     <rect class="box" x="754" y="104" width="150" height="76" rx="8"/>
     <text class="t" x="768" y="132">Maze tarpit</text>
-    <text class="m" x="768" y="154">/m/{token}/…</text>
+    <text class="m" x="768" y="154">any path · {id}/…</text>
 
     <path class="fb" d="M666 192 V230" marker-end="url(#ab)"/>
 
@@ -141,6 +141,7 @@
     <rect class="chip" x="430" y="530" width="104" height="28" rx="14"/><text class="ct" x="482" y="548">API /v1</text>
     <rect class="chip" x="554" y="530" width="104" height="28" rx="14"/><text class="ct" x="606" y="548">Dashboard</text>
     <rect class="chip" x="678" y="530" width="104" height="28" rx="14"/><text class="ct" x="730" y="548">CLI</text>
+    <rect class="chip" x="802" y="530" width="100" height="28" rx="14"/><text class="ct" x="852" y="548">Map</text>
     <path class="fc" d="M534 450 V486" marker-start="url(#ac)" marker-end="url(#ac)"/>
 
     <!-- sinks and people -->
@@ -204,7 +205,7 @@
   </div>
 
   <div class="steps">
-    <div><h2>1. Plant</h2><p>The team creates a trap. antlion renders it as a tool definition, a fake key, a hidden instruction or a hostname, each with a unique 26-character token.</p></div>
+    <div><h2>1. Plant</h2><p>The team creates a trap. antlion renders it as a tool definition, a fake key, a hidden instruction or a hostname, each with its own token and its own ordinary-looking address.</p></div>
     <div><h2>2. Bite</h2><p>Something touches it. The bite arrives as a tool-call report, a web request or a DNS lookup. The token is the only credential, so no management key ever sits near an agent.</p></div>
     <div><h2>3. Record</h2><p>The pipeline resolves the token, applies a per-trap rate limit, labels the client from its request, and writes the bite and an outbox row in one transaction.</p></div>
     <div><h2>4. Alert</h2><p>The dispatcher drains the outbox to Slack or a signed webhook, retrying with backoff. A restart or a dead endpoint doesn't lose an alert.</p></div>

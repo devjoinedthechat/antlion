@@ -1,0 +1,28 @@
+{{define "title"}}Traps · antlion{{end}}
+{{define "content"}}
+<div class="head">
+  <div><h1>Traps</h1><p class="sub">Everything planted, and what has touched it.</p></div>
+  <div class="actions"><a class="btn primary" href="/traps/new">{{icon "plus"}}New trap</a></div>
+</div>
+{{if .Counts.all}}
+<nav class="chips" aria-label="Filter traps">
+  <a class="chip" href="/traps"{{if eq .Filter "all"}} aria-current="true"{{end}}>All <span class="n">{{.Counts.all}}</span></a>
+  <a class="chip" href="/traps?show=touched"{{if eq .Filter "touched"}} aria-current="true"{{end}}>Touched <span class="n">{{.Counts.touched}}</span></a>
+  <a class="chip" href="/traps?show=quiet"{{if eq .Filter "quiet"}} aria-current="true"{{end}}>Quiet <span class="n">{{.Counts.quiet}}</span></a>
+  <a class="chip" href="/traps?show=disabled"{{if eq .Filter "disabled"}} aria-current="true"{{end}}>Disabled <span class="n">{{.Counts.disabled}}</span></a>
+</nav>
+{{if .Traps}}<div class="panel scroll"><table>
+<thead><tr><th>Name</th><th>Kind</th><th>Planted at</th><th class="r">Bites</th><th>Last bite</th><th>State</th></tr></thead>
+<tbody>{{range .Traps}}<tr>
+<td><a class="rowlink" href="/traps/{{.ID}}">{{.Name}}</a></td>
+<td><span class="kind">{{kindIcon .Kind}}{{.Kind}}</span></td>
+<td>{{if .Location}}{{.Location}}{{else}}<span class="faint">not set</span>{{end}}</td>
+<td class="r num">{{if .Bites}}{{.Bites}}{{else}}<span class="faint">0</span>{{end}}</td>
+<td class="nowrap">{{if .LastBite}}{{when (deref .LastBite)}}{{else}}<span class="faint">never</span>{{end}}</td>
+<td><span class="state {{trapState .}}">{{trapStateLabel .}}</span></td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<div class="panel empty"><b>No traps match</b><p>Nothing is in this state right now.</p><a class="btn" href="/traps">Show all traps</a></div>{{end}}
+{{else}}
+<div class="panel empty"><b>No traps yet</b><p>Create one, plant it, and this page shows the moment something touches it.</p><a class="btn primary" href="/traps/new">{{icon "plus"}}New trap</a></div>
+{{end}}
+{{end}}

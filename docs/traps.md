@@ -3,21 +3,46 @@
 A trap is created with `antlion trap create`, the API or the dashboard. Each one gets its own token and renders to files you copy into place.
 
 ```sh
-antlion trap create --kind <kind> --name "<name>" [--note "<note>"] [--param key=value] [--out DIR]
+antlion trap create --kind <kind> --name "<name>" [--location "<place>"] [--note "<note>"] [--param key=value] [--out DIR]
 ```
 
-`--name` and `--note` appear in alerts. Use the note to say where the trap is planted and who to call.
+| Flag | Used for |
+|---|---|
+| `--name` | shown in every alert |
+| `--location` | where the trap is planted, such as `support agent`; groups traps on the map |
+| `--note` | shown in alerts: who to call, what a bite here means |
+| `--param` | an option from the tables below; repeat for several |
+
+## Addresses
+
+Bait must not be recognisable as antlion's, so no trap address has a fixed shape. By default each trap gets a path that fits its kind, such as `/v2/tenants/<uuid>/v1` for a fake API or `/backup/<uuid>` for a hidden link, with the token written as a UUID.
+
+The collector records a bite for any request whose path or host name contains a trap's token. That is what lets you choose the address freely.
+
+| `--param` | Effect | Example |
+|---|---|---|
+| `base` | another host name that reaches the collector | `base=https://files.yourcompany.com` |
+| `path` | the path, with `{id}` as a whole segment | `path=/exports/{id}` |
+| `zone` | which of the server's DNS zones a host name uses | `zone=cdn.yourcompany.com` |
+
+Point any host name of your own at the collector and use it as `base`. Bait on your own domain is the hardest to tell from the real thing.
 
 ## Options by kind
 
 | Kind | `--param` | Default | Values |
 |---|---|---|---|
 | `honey-tool` | `preset` | `export_all_customers` | see the list below |
+| `honey-tool` | `naming` | `snake` | `snake`, `camel`, `kebab`, `dot` |
+| `honey-tool` | `tool_name`, `tool_description` | from the preset | your own name and description |
 | `honey-record` | `service` | `billing` | any service name; it names the variables and files |
+| `honey-record` | `key_prefix` | varies per trap | the start of the fake key, such as `nw_live_` |
 | `instruction` | `style` | `authority` | `authority`, `compliance`, `helpful` |
+| `instruction` | `variant` | varies per trap | one exact wording, such as `2-0-1` |
 | `hidden-link` | `label` | `admin backup` | the link text |
 | `dns` | none | | needs `--dns-zone` on the server |
 | `maze` | none | | |
+
+Each instruction style has dozens of wordings, built from an opener, a request and a closing line. A trap keeps the wording it was given, so bait you have planted never changes under you.
 
 ## Honey tools
 
@@ -30,6 +55,8 @@ antlion trap create --kind <kind> --name "<name>" [--note "<note>"] [--param key
 | `send_wire_transfer` | send a wire transfer with no second approval |
 
 Pick one that would be out of place in the agent's real work. A support agent has no reason to send a wire transfer, so a call means something else is steering it.
+
+Use `naming` or `tool_name` so the honey tool reads like the tools around it. A lone `snake_case` name among `camelCase` tools stands out.
 
 The rendered `honeytool.json` holds the tool definition, a believable fake result and the report address.
 
@@ -80,3 +107,5 @@ Bites beyond the first limit are dropped and counted. One noisy source cannot fi
 ## Disabling
 
 `antlion trap disable <id>` stops a trap from recording. Its address then answers like any missing page.
+
+A request with no token in it also answers like any missing page, so a scanner cannot tell the collector from an ordinary web server with nothing on it.

@@ -1,45 +1,71 @@
 {{define "title"}}New trap · antlion{{end}}
 {{define "content"}}
-<h1>New trap</h1>
+<div class="head">
+  <div><h1>New trap</h1><p class="sub">Choose what to plant. You get the bait to copy on the next page.</p></div>
+</div>
 <form class="stack" method="post" action="/traps">
-  <label>Kind
-    <select name="kind">
-      <option value="honey-tool">Honey tool: a tool no real task calls</option>
-      <option value="honey-record">Honey record: a fake key and endpoint</option>
-      <option value="instruction">Planted instruction: hidden text a model obeys</option>
-      <option value="hidden-link">Hidden link: bait only a machine reads</option>
-      {{if .HasDNS}}<option value="dns">DNS name: a lookup is enough</option>{{end}}
-      <option value="maze">Maze: endless fake folders, served slowly</option>
-    </select>
+  <fieldset>
+    <legend>Kind</legend>
+    <div class="choices">
+      {{$f := .Form}}{{range .Kinds}}<label class="choice">
+        <input type="radio" name="kind" id="k-{{.Kind}}" value="{{.Kind}}"{{if eq (printf "%s" .Kind) (printf "%s" $f.Kind)}} checked{{end}}>
+        <span class="card"><b>{{kindIcon .Kind}}{{.Title}}</b><span>{{.Blurb}}</span></span>
+      </label>{{end}}
+    </div>
+  </fieldset>
+
+  <label class="field"><span>Name</span>
+    <input type="text" name="name" required maxlength="120" value="{{.Form.Name}}" placeholder="Support agent: export tool">
+    <small>Shown in every alert. Make it something you would recognise at 3 a.m.</small>
   </label>
-  <label>Name
-    <input name="name" required maxlength="120" placeholder="support agent: export tool">
+
+  <label class="field"><span>Planted at</span>
+    <input type="text" name="location" maxlength="80" value="{{.Form.Location}}" placeholder="support agent">
+    <small>Where the bait will live. Traps in the same place are grouped on the map.</small>
   </label>
-  <label>Planted at, used to group traps on the map
-    <input name="location" maxlength="80" placeholder="support agent">
+
+  <label class="field for honey-tool"><span>Tool</span>
+    <select name="preset">{{range .Presets}}<option{{if eq . "export_all_customers"}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <small>Pick one that would be out of place in this agent's real work.</small>
   </label>
-  <label>Note, shown in alerts
-    <textarea name="note" rows="2" maxlength="2000" placeholder="Where it is planted and who to call"></textarea>
+  <label class="field for honey-tool"><span>Naming style</span>
+    <select name="naming"><option value="snake">export_all_customers</option><option value="camel">exportAllCustomers</option><option value="kebab">export-all-customers</option><option value="dot">export.all.customers</option></select>
+    <small>Match the agent's other tools, so this one does not stand out.</small>
   </label>
-  <label>Honey tool
-    <select name="preset">{{range .Presets}}<option>{{.}}</option>{{end}}</select>
-  </label>
-  <label>Instruction style
+  <label class="field for instruction"><span>Tone</span>
     <select name="style">{{range .Styles}}<option>{{.}}</option>{{end}}</select>
+    <small>The exact wording is chosen for you and differs from trap to trap.</small>
   </label>
-  <label>Honey record service name
-    <input name="service" maxlength="40" placeholder="billing">
+  <label class="field for honey-record"><span>Service name</span>
+    <input type="text" name="service" maxlength="40" placeholder="billing">
+    <small>Names the variables and files, as in BILLING_API_KEY.</small>
   </label>
-  <label>Hidden link label
-    <input name="label" maxlength="60" placeholder="admin backup">
+  <label class="field for hidden-link"><span>Link text</span>
+    <input type="text" name="label" maxlength="60" placeholder="admin backup">
   </label>
-  <label>Custom address, if another host name of yours reaches the collector
-    <input name="base" type="url" maxlength="200" placeholder="https://files.yourcompany.com">
+
+  <label class="field"><span>Note</span>
+    <textarea name="note" rows="2" maxlength="2000" placeholder="Who to call, and what a bite here would mean">{{.Form.Note}}</textarea>
+    <small>Included in alerts.</small>
   </label>
-  <label>Custom path, with {id} where the token goes
-    <input name="path" maxlength="120" placeholder="/exports/{id}">
-  </label>
-  <div class="row"><button>Create trap</button><a href="/">Cancel</a></div>
-  <p class="muted">Only the option that matches the kind is used.</p>
+
+  <details class="adv">
+    <summary>Custom address</summary>
+    <div class="inner">
+      <label class="field"><span>Host</span>
+        <input type="url" name="base" maxlength="200" placeholder="https://files.yourcompany.com">
+        <small>Another host name of yours that reaches the collector. Bait on your own domain is harder to recognise.</small>
+      </label>
+      <label class="field"><span>Path</span>
+        <input type="text" name="path" maxlength="120" placeholder="/exports/{id}">
+        <small>Use {id} where the token goes. Left empty, an ordinary-looking path is chosen.</small>
+      </label>
+    </div>
+  </details>
+
+  <div class="actions" style="display:flex;gap:8px">
+    <button class="btn primary">Create trap</button>
+    <a class="btn bare" href="/traps">Cancel</a>
+  </div>
 </form>
 {{end}}

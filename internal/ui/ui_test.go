@@ -82,7 +82,7 @@ func (s *site) login() {
 
 func TestPagesNeedASession(t *testing.T) {
 	s := newSite(t)
-	for _, path := range []string{"/", "/bites", "/traps/new", "/sinks", "/traps/trp_x"} {
+	for _, path := range []string{"/", "/traps", "/bites", "/map", "/traps/new", "/sinks", "/traps/trp_x"} {
 		code, body := s.get(path)
 		if code != 200 || !strings.Contains(body, `name="key"`) {
 			t.Errorf("%s without a session did not land on the sign-in page: %d", path, code)
@@ -217,5 +217,198 @@ func TestSessionExpiresAndCannotBeForged(t *testing.T) {
 	*s.now = s.now.Add(sessionTTL + time.Minute)
 	if _, body := s.get("/"); !strings.Contains(body, `name="key"`) {
 		t.Fatal("an expired session was accepted")
+	}
+}
+
+func TestOverview(t *testing.T) {
+	s := newSite(t)
+	s.login()
+	s.post("/traps", url.Values{"kind": {"honey-record"}, "name": {"ledger key"}})
+	s.post("/traps", url.Values{"kind": {"maze"}, "name": {"old backups"}})
+	ctx := context.Background()
+	pid := mustProject(t, s)
+	traps, _ := s.svc.Store.ListTraps(ctx, pid)
+	bite := func(trapID string, ago time.Duration) {
+		s.svc.Store.RecordBite(ctx, domain.Bite{ID: domain.NewID("bit"), TrapID: trapID, ProjectID: pid, At: s.now.Add(-ago), Channel: domain.ChannelHTTP, Method: "GET", Path: "/x"}, nil)
+	}
+	bite(traps[0].ID, 5*time.Minute)
+	bite(traps[0].ID, 3*time.Hour)
+	bite(traps[0].ID, 5*24*time.Hour)
+	bite(traps[0].ID, 40*24*time.Hour) // outside the chart
+
+	_, body := s.get("/")
+	for _, want := range []string{
+		"2 live traps watching. 2 bites in the last 24 hours.",
+		`<div class="v">2</div><div class="l">Live traps</div>`,
+		`<div class="v">1</div><div class="l">Traps touched, ever</div>`,
+		`<div class="v hot">2</div>`,
+		`<div class="v">5m</div>`,
+		"3 in total",
+		`aria-current="page"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("overview lacks %q", want)
+		}
+	}
+	if n := strings.Count(body, `<rect class="bar`); n != 14 {
+		t.Errorf("chart has %d bars, want 14", n)
+	}
+}
+
+func TestBuildOverviewChart(t *testing.T) {
+	now := time.Date(2026, 3, 20, 15, 0, 0, 0, time.UTC)
+	today := now.Truncate(24 * time.Hour)
+	per := map[time.Time]int{today: 4, today.AddDate(0, 0, -13): 1, today.AddDate(0, 0, -14): 99}
+	o := buildOverview(nil, per, 0, now)
+	if len(o.Days) != 14 || o.Total14 != 5 {
+		t.Fatalf("days=%d total=%d: the day before the window must not count", len(o.Days), o.Total14)
+	}
+	first, last := o.Days[0], o.Days[13]
+	if first.Label != "7 Mar" || last.Label != "20 Mar" || last.N != 4 || first.N != 1 {
+		t.Fatalf("first=%+v last=%+v", first, last)
+	}
+	if last.H != chartHeight || first.H >= last.H || o.Days[5].H != 2 {
+		t.Fatalf("bar heights: tallest %d, smaller %d, empty %d", last.H, first.H, o.Days[5].H)
+	}
+	for _, d := range o.Days {
+		if d.Y+d.H != chartBase || d.X < 0 || d.X+chartBarW > chartW {
+			t.Fatalf("bar outside the chart: %+v", d)
+		}
+	}
+}
+
+func TestTrapListFilters(t *testing.T) {
+	s := newSite(t)
+	s.login()
+	if _, body := s.get("/traps"); !strings.Contains(body, "No traps yet") {
+		t.Fatal("empty trap list has no empty state")
+	}
+	for _, name := range []string{"quiet one", "touched one", "disabled one"} {
+		s.post("/traps", url.Values{"kind": {"instruction"}, "name": {name}, "location": {"wiki"}})
+	}
+	ctx := context.Background()
+	pid := mustProject(t, s)
+	traps, _ := s.svc.Store.ListTraps(ctx, pid)
+	for _, tr := range traps {
+		switch tr.Name {
+		case "touched one":
+			s.svc.Store.RecordBite(ctx, domain.Bite{ID: "bit_1", TrapID: tr.ID, ProjectID: pid, At: s.now.Add(-time.Minute), Channel: domain.ChannelHTTP}, nil)
+		case "disabled one":
+			s.svc.Store.DisableTrap(ctx, pid, tr.ID, *s.now)
+		}
+	}
+	cases := map[string][]string{
+		"/traps":               {"quiet one", "touched one", "disabled one"},
+		"/traps?show=touched":  {"touched one"},
+		"/traps?show=quiet":    {"quiet one"},
+		"/traps?show=disabled": {"disabled one"},
+		"/traps?show=nonsense": {"quiet one", "touched one", "disabled one"},
+	}
+	for path, want := range cases {
+		_, body := s.get(path)
+		for _, name := range []string{"quiet one", "touched one", "disabled one"} {
+			shown := strings.Contains(body, ">"+name+"</a>")
+			expected := false
+			for _, w := range want {
+				expected = expected || w == name
+			}
+			if shown != expected {
+				t.Errorf("%s: %q shown=%v, want %v", path, name, shown, expected)
+			}
+		}
+	}
+	_, body := s.get("/traps")
+	if !strings.Contains(body, `All <span class="n">3</span>`) || !strings.Contains(body, `Touched <span class="n">1</span>`) {
+		t.Error("filter counts are wrong")
+	}
+	if strings.Index(body, "touched one") > strings.Index(body, "quiet one") {
+		t.Error("the touched trap should be listed first")
+	}
+}
+
+func TestBitesChannelFilterAndDetail(t *testing.T) {
+	s := newSite(t)
+	s.login()
+	s.post("/traps", url.Values{"kind": {"honey-tool"}, "name": {"export tool"}})
+	ctx := context.Background()
+	pid := mustProject(t, s)
+	traps, _ := s.svc.Store.ListTraps(ctx, pid)
+	s.svc.Store.RecordBite(ctx, domain.Bite{ID: "bit_t", TrapID: traps[0].ID, ProjectID: pid, At: *s.now, Channel: domain.ChannelTool,
+		Tool: "export_all_customers", Session: "sess-1", Detail: map[string]any{"arguments": map[string]any{"format": "<csv>"}}}, nil)
+	s.svc.Store.RecordBite(ctx, domain.Bite{ID: "bit_h", TrapID: traps[0].ID, ProjectID: pid, At: *s.now, Channel: domain.ChannelHTTP, Method: "GET", Path: "/hooks/x"}, nil)
+
+	_, all := s.get("/bites")
+	if !strings.Contains(all, "Called export_all_customers in session sess-1") || !strings.Contains(all, "GET /hooks/x") {
+		t.Fatal("bites page lacks a bite")
+	}
+	if !strings.Contains(all, "&#34;format&#34;: &#34;&lt;csv&gt;&#34;") {
+		t.Error("bite detail is missing or not escaped")
+	}
+	if strings.Contains(all, "<csv>") {
+		t.Error("bite detail is written into the page unescaped")
+	}
+	_, tool := s.get("/bites?channel=tool")
+	if !strings.Contains(tool, "Called export_all_customers") || strings.Contains(tool, "GET /hooks/x") {
+		t.Error("the channel filter did not filter")
+	}
+	if _, junk := s.get("/bites?channel=junk"); !strings.Contains(junk, "GET /hooks/x") {
+		t.Error("an unknown channel should show everything")
+	}
+}
+
+func TestNewTrapFormKeepsWhatWasTyped(t *testing.T) {
+	s := newSite(t)
+	s.login()
+	code, body := s.post("/traps", url.Values{"kind": {"maze"}, "name": {"my maze"}, "location": {"edge"}, "note": {"call ops"}, "path": {"/no-id-here"}})
+	if code != 400 || !strings.Contains(body, "must look like") {
+		t.Fatalf("bad path: %d", code)
+	}
+	for _, want := range []string{`value="my maze"`, `value="edge"`, ">call ops</textarea>", `id="k-maze" value="maze" checked`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("after a rejected form, %q is gone", want)
+		}
+	}
+	// A field of another kind is ignored, not rejected.
+	if code, _ := s.post("/traps", url.Values{"kind": {"maze"}, "name": {"m"}, "preset": {"nope"}, "style": {"nope"}}); code != 200 {
+		t.Errorf("a hidden field of another kind blocked the form: %d", code)
+	}
+	if code, body := s.post("/traps", url.Values{"kind": {"honey-tool"}, "name": {"t"}, "naming": {"camel"}}); code != 200 || !strings.Contains(body, "exportAllCustomers") {
+		t.Errorf("naming style not applied: %d", code)
+	}
+}
+
+func TestStaticAssetsAndPolicy(t *testing.T) {
+	s := newSite(t)
+	_, page := s.get("/login")
+	m := regexp.MustCompile(`/static/app\.css\?v=([0-9a-f]{10})`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("the page does not link a versioned stylesheet")
+	}
+	for path, kind := range map[string]string{"/static/app.css": "text/css", "/static/app.js": "javascript", "/static/mark.svg": "image/svg+xml"} {
+		resp, err := s.client.Get(s.srv.URL + path + "?v=" + m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), kind) {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+		if !strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
+			t.Errorf("%s with its version is not cached: %q", path, resp.Header.Get("Cache-Control"))
+		}
+	}
+	resp, _ := s.client.Get(s.srv.URL + "/static/app.css")
+	resp.Body.Close()
+	if strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
+		t.Error("an unversioned asset must not be cached for good")
+	}
+	resp, _ = s.client.Get(s.srv.URL + "/login")
+	resp.Body.Close()
+	csp := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "script-src 'self' 'unsafe-inline'") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("content security policy = %q", csp)
+	}
+	if strings.Contains(page, "<script>") || strings.Contains(page, "onclick=") {
+		t.Error("the page carries inline script, which the policy forbids")
 	}
 }

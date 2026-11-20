@@ -1,14 +1,32 @@
 {{define "title"}}{{.Trap.Name}} · antlion{{end}}
 {{define "content"}}
-<div class="row" style="justify-content:space-between">
-  <h1>{{.Trap.Name}} <span class="tag">{{.Trap.Kind}}</span>{{if .Trap.DisabledAt}} <span class="tag off">disabled</span>{{end}}</h1>
-  {{if not .Trap.DisabledAt}}<form method="post" action="/traps/{{.Trap.ID}}/disable"><button class="danger">Disable</button></form>{{end}}
+<div class="head">
+  <div><p class="sub" style="margin:0 0 4px"><a href="/traps">Traps</a> <span class="faint">/</span></p><h1>{{.Trap.Name}}</h1></div>
+  <div class="actions">
+    {{if not .Trap.DisabledAt}}<details class="confirm">
+      <summary class="btn danger">Disable</summary>
+      <div class="pop"><p>The trap stops recording and its address answers like any missing page. This cannot be undone.</p>
+        <form method="post" action="/traps/{{.Trap.ID}}/disable"><button class="btn danger">Disable trap</button></form></div>
+    </details>{{end}}
+  </div>
 </div>
-{{if .Trap.Location}}<p class="muted">Planted at: {{.Trap.Location}}</p>{{end}}
-{{if .Trap.Note}}<p class="muted">{{.Trap.Note}}</p>{{end}}
-<p>{{.Artifact.Summary}}</p>
+<dl class="panel meta">
+  <div><dt>State</dt><dd><span class="state {{trapState .Summary}}">{{trapStateLabel .Summary}}</span></dd></div>
+  <div><dt>Kind</dt><dd><span class="kind">{{kindIcon .Trap.Kind}}{{.Trap.Kind}}</span></dd></div>
+  <div><dt>Planted at</dt><dd>{{if .Trap.Location}}{{.Trap.Location}}{{else}}<span class="faint">not set</span>{{end}}</dd></div>
+  <div><dt>Bites</dt><dd class="num">{{.Summary.Bites}}</dd></div>
+  <div><dt>Last bite</dt><dd>{{if .Summary.LastBite}}{{when (deref .Summary.LastBite)}}{{else}}<span class="faint">never</span>{{end}}</dd></div>
+  <div><dt>Created</dt><dd>{{when .Trap.CreatedAt}}</dd></div>
+</dl>
+{{if .Trap.Note}}<p class="muted" style="margin-top:14px;max-width:70ch">{{.Trap.Note}}</p>{{end}}
+
 <h2>Bait</h2>
-{{range .Artifact.Files}}<div class="muted"><code>{{.Name}}</code></div><pre>{{.Content}}</pre>{{end}}
+<p class="muted" style="margin:-4px 0 12px;max-width:70ch">{{.Artifact.Summary}}</p>
+{{range $i, $f := .Artifact.Files}}<div class="panel file">
+  <header><span>{{$f.Name}}</span><button type="button" class="btn bare small" data-copy="bait-{{$i}}" hidden>{{icon "copy"}}<span>Copy</span></button></header>
+  <pre id="bait-{{$i}}">{{$f.Content}}</pre>
+</div>{{end}}
+
 <h2>Bites</h2>
 {{template "bites" .Bites}}
 {{end}}
