@@ -300,6 +300,8 @@ func TestTrapListFilters(t *testing.T) {
 	cases := map[string][]string{
 		"/traps":               {"quiet one", "touched one", "disabled one"},
 		"/traps?show=touched":  {"touched one"},
+		"/traps?place=WIKI":    {"quiet one", "touched one", "disabled one"},
+		"/traps?place=nowhere": {},
 		"/traps?show=quiet":    {"quiet one"},
 		"/traps?show=disabled": {"disabled one"},
 		"/traps?show=nonsense": {"quiet one", "touched one", "disabled one"},
@@ -318,7 +320,7 @@ func TestTrapListFilters(t *testing.T) {
 		}
 	}
 	_, body := s.get("/traps")
-	if !strings.Contains(body, `All <span class="n">3</span>`) || !strings.Contains(body, `Touched <span class="n">1</span>`) {
+	if !strings.Contains(body, `>All <span class="n">3</span>`) || !strings.Contains(body, `>Touched <span class="n">1</span>`) {
 		t.Error("filter counts are wrong")
 	}
 	if strings.Index(body, "touched one") > strings.Index(body, "quiet one") {

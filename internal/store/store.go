@@ -17,7 +17,8 @@ type BiteFilter struct {
 	TrapID  string
 	Channel domain.Channel // empty means every channel
 	Before  time.Time      // zero means now
-	Limit   int            // zero means 100
+	Since   time.Time      // zero means the beginning
+	Limit   int            // zero means 100; at most 10000
 }
 
 // Store is everything antlion needs from its database.

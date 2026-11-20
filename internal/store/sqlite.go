@@ -296,8 +296,11 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 }
 
 func (s *SQLite) ListBites(ctx context.Context, projectID string, f BiteFilter) ([]domain.Bite, error) {
-	if f.Limit <= 0 || f.Limit > 1000 {
+	if f.Limit <= 0 {
 		f.Limit = 100
+	}
+	if f.Limit > 10000 {
+		f.Limit = 10000
 	}
 	q := `SELECT id,trap_id,project_id,at,channel,source_ip,client,user_agent,method,path,dns_name,dns_type,tool,session,detail FROM bites WHERE project_id=?`
 	args := []any{projectID}
@@ -308,6 +311,10 @@ func (s *SQLite) ListBites(ctx context.Context, projectID string, f BiteFilter) 
 	if f.Channel != "" {
 		q += ` AND channel=?`
 		args = append(args, string(f.Channel))
+	}
+	if !f.Since.IsZero() {
+		q += ` AND at>=?`
+		args = append(args, ms(f.Since))
 	}
 	if !f.Before.IsZero() {
 		q += ` AND at<?`

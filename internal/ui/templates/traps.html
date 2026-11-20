@@ -4,12 +4,10 @@
   <div><h1>Traps</h1><p class="sub">Everything planted, and what has touched it.</p></div>
   <div class="actions"><a class="btn primary" href="/traps/new">{{icon "plus"}}New trap</a></div>
 </div>
-{{if .Counts.all}}
+{{if or .Counts.all .Place}}
 <nav class="chips" aria-label="Filter traps">
-  <a class="chip" href="/traps"{{if eq .Filter "all"}} aria-current="true"{{end}}>All <span class="n">{{.Counts.all}}</span></a>
-  <a class="chip" href="/traps?show=touched"{{if eq .Filter "touched"}} aria-current="true"{{end}}>Touched <span class="n">{{.Counts.touched}}</span></a>
-  <a class="chip" href="/traps?show=quiet"{{if eq .Filter "quiet"}} aria-current="true"{{end}}>Quiet <span class="n">{{.Counts.quiet}}</span></a>
-  <a class="chip" href="/traps?show=disabled"{{if eq .Filter "disabled"}} aria-current="true"{{end}}>Disabled <span class="n">{{.Counts.disabled}}</span></a>
+  {{range .Chips}}<a class="chip" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}} <span class="n">{{.N}}</span></a>{{end}}
+  {{if .Place}}<span class="gap"></span><a class="chip" href="/traps" aria-current="true" title="Show traps in every place">Planted at: {{.Place}} <span class="n">×</span></a>{{end}}
 </nav>
 {{if .Traps}}<div class="panel scroll"><table>
 <thead><tr><th>Name</th><th>Kind</th><th>Planted at</th><th class="r">Bites</th><th>Last bite</th><th>State</th></tr></thead>

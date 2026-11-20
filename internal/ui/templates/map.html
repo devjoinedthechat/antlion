@@ -2,10 +2,16 @@
 {{define "content"}}
 {{with .Map}}
 <div class="head">
-  <div><h1>Map</h1><p class="sub">{{.Planted}} traps planted, {{.Touched}} touched. Lit traps were bitten in the last {{.Window}}. A line is one visitor moving from trap to trap, in order.</p></div>
+  <div><h1>Map</h1><p class="sub">{{.Planted}} traps planted, {{.Touched}} touched. Lit cards were bitten in the last {{.Window}}. A line is one visitor moving from trap to trap, in order.</p></div>
 </div>
 {{if .Planted}}
-<nav class="chips" aria-label="Time window">{{$w := .Window}}{{range .Windows}}<a class="chip" href="/map?window={{.}}"{{if eq . $w}} aria-current="true"{{end}}>Last {{.}}</a>{{end}}</nav>
+<nav class="chips" aria-label="Map options">
+  {{range .WindowChips}}<a class="chip" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+  <span class="gap"></span>
+  {{range .ShowChips}}<a class="chip" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+  <span class="gap"></span>
+  {{range .ViewChips}}<a class="chip" href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+</nav>
 <div class="panel map scroll">
 <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-labelledby="mt md">
   <title id="mt">Where bait is planted and what has been touched</title>
@@ -14,31 +20,33 @@
   {{range .Lanes}}
   <rect class="lane" x="{{.X}}" y="0" width="255" height="{{$h}}" rx="10"/>
   <text class="lt" x="{{add .X 14}}" y="28">{{.Title}}</text>
-  {{if .Empty}}<text class="gt" x="{{add .X 14}}" y="84">No traps here.</text>{{end}}
-  {{range .Groups}}
-  <text class="gt" x="{{add (index .Nodes 0).X 2}}" y="{{add .Y 14}}">{{.Label}}</text>
+  {{if .Empty}}<text class="gt" x="{{add .X 14}}" y="84">Nothing to show here.</text>{{end}}
+  {{end}}
+  {{/* Lines go under the cards, so a route that crosses a lane passes behind what it does not stop at. */}}
+  {{range .Paths}}{{if .D}}<path class="route{{if .Dim}} dim{{end}}" d="{{.D}}" fill="none" stroke="{{.Color}}" stroke-linecap="round"/>{{end}}{{end}}
+  {{range .Lanes}}{{range .Groups}}
+  {{if .Label}}<text class="gt" x="{{.X}}" y="{{add .Y 14}}">{{.Label}}</text>{{end}}
   {{range .Nodes}}
-  <a href="/traps/{{.Trap.ID}}"><g class="{{.State}}"><title>{{.Title}}</title>
+  <a href="{{.Href}}"><g class="{{.State}}"><title>{{.Title}}</title>
     <rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="8"/>
     <text class="nt" x="{{add .X 12}}" y="{{add .Y 22}}">{{.Label}}</text>
-    <text class="ns" x="{{add .X 12}}" y="{{add .Y 41}}">{{.Trap.Kind}}{{if eq .State "off"}} · disabled{{end}}</text>
-    <text class="nb" x="{{add .X (add .W -14)}}" y="{{add .Y 41}}">{{.Trap.Bites}}</text>
+    <text class="ns" x="{{add .X 12}}" y="{{add .Y 41}}">{{.Sub}}</text>
+    <text class="nb" x="{{add .X (add .W -14)}}" y="{{add .Y 41}}">{{.Count}}</text>
   </g></a>
   {{end}}{{end}}{{end}}
-  {{range .Paths}}
-  <path d="{{.D}}" fill="none" stroke="{{.Color}}" stroke-width="2" stroke-linecap="round"/>
-  {{$c := .Color}}{{range .Markers}}<circle cx="{{.X}}" cy="{{.Y}}" r="8" fill="{{$c}}"/><text class="mk" x="{{.X}}" y="{{add .Y 3}}">{{.N}}</text>{{end}}
-  {{end}}
+  {{range .Paths}}<g{{if .Dim}} class="dim"{{end}}>{{$c := .Color}}{{range .Markers}}<circle cx="{{.X}}" cy="{{.Y}}" r="8" fill="{{$c}}"/><text class="mk" x="{{.X}}" y="{{add .Y 3}}">{{.N}}</text>{{end}}</g>{{end}}
 </svg>
 </div>
-<h2>Routes</h2>
+{{if .Truncated}}<p class="muted" style="margin-top:10px">This window holds more bites than the map reads at once. It shows the newest 5,000; pick a shorter window to see them all.</p>{{end}}
+<div class="h2row"><h2>Routes</h2>{{if .ClearFocus}}<a href="{{.ClearFocus}}">Show all routes</a>{{end}}</div>
 {{if .Visitors}}<div class="panel scroll"><table>
-<thead><tr><th>Visitor</th><th>Path</th><th class="r">Bites</th><th>When</th></tr></thead>
+<thead><tr><th>Visitor</th><th>Path</th><th class="r">Bites</th><th>When</th><th></th></tr></thead>
 <tbody>{{range .Visitors}}<tr>
 <td class="nowrap"><span class="swatch" style="background:{{.Color}}"></span><span class="mono">{{.Source}}</span>{{if .Client}} <span class="faint">· {{.Client}}</span>{{end}}</td>
 <td>{{range $i, $s := .Steps}}{{if $i}} <span class="faint">→</span> {{end}}{{$s}}{{end}}</td>
 <td class="r num">{{.Bites}}</td>
 <td class="nowrap muted">{{span .First .Last}}</td>
+<td class="r nowrap">{{if .Focus}}<span class="faint">Highlighted</span>{{else}}<a class="btn small" href="{{.Href}}">Highlight</a>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
 {{if .More}}<p class="muted" style="margin-top:10px">{{.More}} older routes are not drawn.</p>{{end}}
 {{else}}<div class="panel empty"><b>No routes</b><p>No visitor has touched more than one trap in the last {{.Window}}.</p></div>{{end}}

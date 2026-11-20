@@ -255,6 +255,8 @@ type page struct {
 	Traps    []domain.TrapSummary
 	Counts   map[string]int
 	Filter   string
+	Place    string
+	Chips    []chipLink
 	Bites    []biteRow
 
 	Trap     domain.Trap
@@ -468,6 +470,17 @@ func (u *UI) traps(w http.ResponseWriter, r *http.Request, p domain.Project) {
 	if want == "" {
 		filter = "all"
 	}
+	// A place on the map links here to list what is planted there.
+	place := strings.TrimSpace(r.URL.Query().Get("place"))
+	if place != "" {
+		kept := all[:0]
+		for _, t := range all {
+			if strings.EqualFold(placeOf(t), place) {
+				kept = append(kept, t)
+			}
+		}
+		all = kept
+	}
 	counts := map[string]int{"all": len(all), "touched": 0, "quiet": 0, "disabled": 0}
 	var shown []domain.TrapSummary
 	for _, t := range all {
@@ -490,7 +503,23 @@ func (u *UI) traps(w http.ResponseWriter, r *http.Request, p domain.Project) {
 		}
 		return la != nil && la.After(*lb)
 	})
-	u.render(w, r, "traps", 200, page{Project: &p, Section: "traps", Traps: shown, Counts: counts, Filter: filter})
+	// The state filters keep the place filter, and the other way round.
+	var chips []chipLink
+	for _, c := range []struct{ key, label string }{{"all", "All"}, {"touched", "Touched"}, {"quiet", "Quiet"}, {"disabled", "Disabled"}} {
+		q := url.Values{}
+		if c.key != "all" {
+			q.Set("show", c.key)
+		}
+		if place != "" {
+			q.Set("place", place)
+		}
+		href := "/traps"
+		if len(q) > 0 {
+			href += "?" + q.Encode()
+		}
+		chips = append(chips, chipLink{Label: c.label, Href: href, On: filter == c.key, N: counts[c.key]})
+	}
+	u.render(w, r, "traps", 200, page{Project: &p, Section: "traps", Traps: shown, Counts: counts, Filter: filter, Place: place, Chips: chips})
 }
 
 func (u *UI) bites(w http.ResponseWriter, r *http.Request, p domain.Project) {

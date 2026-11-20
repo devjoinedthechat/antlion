@@ -65,6 +65,8 @@ See [docs/traps.md](docs/traps.md) for the options of each kind.
 
 Say where each trap is planted and the dashboard draws your environment: traps grouped by place, lit when bitten, with a line for each visitor's route from trap to trap. Separate alerts read as one intrusion.
 
+The map stays one screen tall at any size. Past a couple of dozen traps each card stands for a place, a lane shows its most recently bitten cards first and folds the rest into one, and you can highlight a single route.
+
 ![antlion map](docs/map.png)
 
 ## Honey tools in your agent

@@ -14,6 +14,7 @@
   --accent: #f0b24a;
   --accent-ink: #1b1406;
   --accent-soft: rgba(240, 178, 74, 0.12);
+  --accent-fill: #2a2214;
   --accent-line: rgba(240, 178, 74, 0.45);
   --danger: #f0715a;
   --danger-soft: rgba(240, 113, 90, 0.1);
@@ -40,6 +41,7 @@
     --accent: #a8690a;
     --accent-ink: #ffffff;
     --accent-soft: rgba(168, 105, 10, 0.09);
+    --accent-fill: #fbf2df;
     --accent-line: rgba(168, 105, 10, 0.4);
     --danger: #bb3d27;
     --danger-soft: rgba(187, 61, 39, 0.07);
@@ -325,11 +327,17 @@ details.adv .inner { display: grid; gap: 18px; margin-top: 16px; }
 .map .nb { font: 600 13px var(--font); text-anchor: end; font-variant-numeric: tabular-nums; }
 .map .quiet rect { fill: var(--surface); stroke: var(--line-strong); }
 .map .bitten rect { fill: var(--surface); stroke: var(--accent-line); }
-.map .hot rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
-.map .off rect { fill: none; stroke: var(--line-strong); stroke-dasharray: 4 4; }
+.map .hot rect { fill: var(--accent-fill); stroke: var(--accent); stroke-width: 1.5; }
+.map .off rect { fill: var(--bg); stroke: var(--line-strong); stroke-dasharray: 4 4; }
 .map .off text { fill: var(--faint); }
 .map .quiet .nb, .map .off .nb { fill: var(--faint); }
 .map .bitten .nb, .map .hot .nb { fill: var(--accent); }
+.map .more rect { fill: var(--bg); stroke: var(--line-strong); stroke-dasharray: 2 4; }
+.map .more .nt { fill: var(--muted); font-weight: 500; }
+.map .more .nb { fill: var(--faint); }
+.map .route { stroke-width: 1.75; opacity: 0.8; }
+.map .route:hover { stroke-width: 3; opacity: 1; }
+.map .dim { opacity: 0.14; }
 .map .mk { font: 700 10px var(--font); text-anchor: middle; fill: #14110a; }
 .map a:hover rect { stroke: var(--text); }
 .swatch { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; }
