@@ -1,0 +1,65 @@
+{{define "base"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{block "title" .}}antlion{{end}}</title>
+<style>
+:root{--bg:#0f0e0c;--panel:#181613;--panel2:#201d19;--line:#3b362d;--text:#efe9dc;--muted:#a39a87;--accent:#f0b24a;--bad:#ef6a4f;--ok:#62c4b3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header{border-bottom:1px solid var(--line);padding:14px 20px;display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+header .brand{font-weight:700;letter-spacing:-.01em;color:var(--text);font-size:17px}
+header nav{display:flex;gap:18px;flex:1}
+main{max-width:1100px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:22px;margin:0 0 18px;letter-spacing:-.01em}
+h2{font-size:15px;margin:32px 0 10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.08em}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+code,pre{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:13px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;margin:6px 0 18px;white-space:pre-wrap;word-break:break-all}
+.muted{color:var(--muted)}.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;color:var(--muted)}
+.tag.hot{border-color:var(--accent);color:var(--accent)}.tag.off{color:var(--bad);border-color:var(--bad)}
+form.stack{display:grid;gap:14px;max-width:520px}
+label{display:grid;gap:5px;font-size:13px;color:var(--muted)}
+input,select,textarea{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font:inherit}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button,.btn{background:var(--accent);color:#1a1408;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;display:inline-block}
+button.quiet{background:transparent;color:var(--text);border:1px solid var(--line);font-weight:500}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad);font-weight:500}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.flash{border:1px solid var(--ok);color:var(--ok);border-radius:8px;padding:10px 14px;margin:0 0 18px}
+.flash.err{border-color:var(--bad);color:var(--bad)}
+.empty{padding:22px;color:var(--muted)}
+</style>
+</head>
+<body>
+{{if .Project}}<header>
+  <a class="brand" href="/">antlion</a>
+  <nav><a href="/">Traps</a><a href="/bites">Bites</a><a href="/sinks">Alerts</a></nav>
+  <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
+</header>{{end}}
+<main>
+{{if .Flash}}<p class="flash{{if .FlashErr}} err{{end}}" role="status">{{.Flash}}</p>{{end}}
+{{block "content" .}}{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "bites"}}
+{{if .}}<div class="wrap"><table>
+<thead><tr><th>When</th><th>Trap</th><th>Channel</th><th>Source</th><th>What</th></tr></thead>
+<tbody>{{range .}}<tr>
+<td title="{{.Bite.At.Format "2006-01-02 15:04:05 UTC"}}">{{ago .Bite.At}}</td>
+<td><a href="/traps/{{.Bite.TrapID}}">{{.TrapName}}</a></td>
+<td><span class="tag hot">{{.Bite.Channel}}</span></td>
+<td>{{if .Bite.SourceIP}}<code>{{.Bite.SourceIP}}</code>{{else}}<span class="muted">n/a</span>{{end}}{{if and .Bite.Client (ne .Bite.Client "none")}} <span class="tag">{{.Bite.Client}}</span>{{end}}</td>
+<td>{{what .Bite}}</td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<div class="wrap"><p class="empty">No bites. Nothing has touched a trap.</p></div>{{end}}
+{{end}}

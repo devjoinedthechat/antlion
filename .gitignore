@@ -1,0 +1,18 @@
+# private design notes
+.plan.md
+.*.md
+!.github/
+
+# build and local state
+/bin/
+/dist/
+*.db
+*.db-shm
+*.db-wal
+/antlion
+/lab-results/
+node_modules/
+__pycache__/
+*.egg-info/
+.venv/
+.DS_Store

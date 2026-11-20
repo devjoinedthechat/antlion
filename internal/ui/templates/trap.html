@@ -1,0 +1,13 @@
+{{define "title"}}{{.Trap.Name}} · antlion{{end}}
+{{define "content"}}
+<div class="row" style="justify-content:space-between">
+  <h1>{{.Trap.Name}} <span class="tag">{{.Trap.Kind}}</span>{{if .Trap.DisabledAt}} <span class="tag off">disabled</span>{{end}}</h1>
+  {{if not .Trap.DisabledAt}}<form method="post" action="/traps/{{.Trap.ID}}/disable"><button class="danger">Disable</button></form>{{end}}
+</div>
+{{if .Trap.Note}}<p class="muted">{{.Trap.Note}}</p>{{end}}
+<p>{{.Artifact.Summary}}</p>
+<h2>Bait</h2>
+{{range .Artifact.Files}}<div class="muted"><code>{{.Name}}</code></div><pre>{{.Content}}</pre>{{end}}
+<h2>Bites</h2>
+{{template "bites" .Bites}}
+{{end}}

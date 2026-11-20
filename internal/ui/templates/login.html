@@ -1,0 +1,11 @@
+{{define "title"}}Sign in · antlion{{end}}
+{{define "content"}}
+<h1>antlion</h1>
+<form class="stack" method="post" action="/login">
+  <label>API key
+    <input type="password" name="key" autocomplete="current-password" required autofocus>
+  </label>
+  <div><button>Sign in</button></div>
+  <p class="muted">The key was printed once, the first time the server started.</p>
+</form>
+{{end}}

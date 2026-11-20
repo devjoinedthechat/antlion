@@ -1,0 +1,16 @@
+{{define "title"}}Traps · antlion{{end}}
+{{define "content"}}
+<div class="row" style="justify-content:space-between"><h1>Traps</h1><a class="btn" href="/traps/new">New trap</a></div>
+{{if .Traps}}<div class="wrap"><table>
+<thead><tr><th>Name</th><th>Kind</th><th class="num">Bites</th><th>Last bite</th><th>Created</th></tr></thead>
+<tbody>{{range .Traps}}<tr>
+<td><a href="/traps/{{.ID}}">{{.Name}}</a>{{if .DisabledAt}} <span class="tag off">disabled</span>{{end}}</td>
+<td><span class="tag">{{.Kind}}</span></td>
+<td class="num">{{if .Bites}}<strong>{{.Bites}}</strong>{{else}}<span class="muted">0</span>{{end}}</td>
+<td>{{if .LastBite}}{{ago (deref .LastBite)}}{{else}}<span class="muted">never</span>{{end}}</td>
+<td class="muted">{{ago .CreatedAt}}</td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<div class="wrap"><p class="empty">No traps yet. Create one, plant it, and this page shows the moment something touches it.</p></div>{{end}}
+<h2>Latest bites</h2>
+{{template "bites" .Bites}}
+{{end}}

@@ -1,0 +1,28 @@
+{{define "title"}}Alerts · antlion{{end}}
+{{define "content"}}
+<h1>Alerts</h1>
+{{if .Sinks}}<div class="wrap"><table>
+<thead><tr><th>Kind</th><th>Address</th><th></th></tr></thead>
+<tbody>{{range .Sinks}}<tr>
+<td><span class="tag">{{.Kind}}</span></td>
+<td><code>{{.URL}}</code></td>
+<td><div class="row" style="justify-content:flex-end">
+<form method="post" action="/sinks/{{.ID}}/test"><button class="quiet">Send test</button></form>
+<form method="post" action="/sinks/{{.ID}}/delete"><button class="danger">Remove</button></form>
+</div></td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<div class="wrap"><p class="empty">No alert destination yet. Bites are still recorded here, but nobody is told.</p></div>{{end}}
+<h2>Add a destination</h2>
+<form class="stack" method="post" action="/sinks">
+  <label>Kind
+    <select name="kind"><option value="slack">Slack incoming webhook</option><option value="webhook">Webhook (signed JSON)</option></select>
+  </label>
+  <label>Address
+    <input name="url" type="url" required placeholder="https://hooks.slack.com/services/…">
+  </label>
+  <label>Signing secret, webhooks only
+    <input name="secret" type="password" autocomplete="off" maxlength="256">
+  </label>
+  <div><button>Add</button></div>
+</form>
+{{end}}

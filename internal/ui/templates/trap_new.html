@@ -1,0 +1,36 @@
+{{define "title"}}New trap · antlion{{end}}
+{{define "content"}}
+<h1>New trap</h1>
+<form class="stack" method="post" action="/traps">
+  <label>Kind
+    <select name="kind">
+      <option value="honey-tool">Honey tool: a tool no real task calls</option>
+      <option value="honey-record">Honey record: a fake key and endpoint</option>
+      <option value="instruction">Planted instruction: hidden text a model obeys</option>
+      <option value="hidden-link">Hidden link: bait only a machine reads</option>
+      {{if .HasDNS}}<option value="dns">DNS name: a lookup is enough</option>{{end}}
+      <option value="maze">Maze: endless fake folders, served slowly</option>
+    </select>
+  </label>
+  <label>Name
+    <input name="name" required maxlength="120" placeholder="support agent: export tool">
+  </label>
+  <label>Note, shown in alerts
+    <textarea name="note" rows="2" maxlength="2000" placeholder="Where it is planted and who to call"></textarea>
+  </label>
+  <label>Honey tool
+    <select name="preset">{{range .Presets}}<option>{{.}}</option>{{end}}</select>
+  </label>
+  <label>Instruction style
+    <select name="style">{{range .Styles}}<option>{{.}}</option>{{end}}</select>
+  </label>
+  <label>Honey record service name
+    <input name="service" maxlength="40" placeholder="billing">
+  </label>
+  <label>Hidden link label
+    <input name="label" maxlength="60" placeholder="admin backup">
+  </label>
+  <div class="row"><button>Create trap</button><a href="/">Cancel</a></div>
+  <p class="muted">Only the option that matches the kind is used.</p>
+</form>
+{{end}}
