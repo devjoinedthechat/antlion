@@ -1,0 +1,26 @@
+{
+  "name": "antlion-honeytools",
+  "version": "0.1.0",
+  "description": "Honey tools for AI agents: tools no real task calls, that report the moment one is called.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/devjoinedthechat/antlion.git", "directory": "sdk/typescript" },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  }
+}

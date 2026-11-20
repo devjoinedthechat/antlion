@@ -69,6 +69,12 @@ func serve(ctx context.Context, args []string) error {
 	if c.dnsZone != "" {
 		ep.DNSZone = strings.ToLower(strings.TrimSuffix(c.dnsZone, ".")) + "."
 	}
+	if c.dnsA != "" && net.ParseIP(c.dnsA).To4() == nil {
+		return fmt.Errorf("--dns-a %q is not an IPv4 address", c.dnsA)
+	}
+	if c.dnsAAAA != "" && net.ParseIP(c.dnsAAAA) == nil {
+		return fmt.Errorf("--dns-aaaa %q is not an IP address", c.dnsAAAA)
+	}
 	var proxies []*net.IPNet
 	for _, cidr := range strings.Split(c.trustedProxies, ",") {
 		if cidr = strings.TrimSpace(cidr); cidr == "" {
@@ -122,12 +128,6 @@ func serve(ctx context.Context, args []string) error {
 	go disp.Run(ctx)
 	if c.dnsAddr != "" {
 		d := &collector.DNS{Pipeline: pipe, Zone: ep.DNSZone, A: net.ParseIP(c.dnsA), AAAA: net.ParseIP(c.dnsAAAA), NS: c.dnsNS}
-		if c.dnsA != "" && d.A.To4() == nil {
-			return fmt.Errorf("--dns-a %q is not an IPv4 address", c.dnsA)
-		}
-		if c.dnsAAAA != "" && d.AAAA == nil {
-			return fmt.Errorf("--dns-aaaa %q is not an IP address", c.dnsAAAA)
-		}
 		go func() {
 			if err := d.ListenAndServe(ctx, c.dnsAddr); err != nil {
 				errc <- fmt.Errorf("dns: %w", err)

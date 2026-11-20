@@ -1,0 +1,123 @@
+/**
+ * Honey tools for agents.
+ *
+ * A honey tool is a tool no legitimate task needs, such as
+ * `export_all_customers`. Add it to your agent's tool list. An agent doing its
+ * job never calls it; one that has been hijacked gives itself away when it does.
+ *
+ * The file comes from `antlion trap create --kind honey-tool --out DIR`. It
+ * holds the trap's report address and nothing else secret: no API key ever
+ * sits in the agent's environment.
+ */
+
+import { readFile } from "node:fs/promises";
+
+export const FORMAT = "honey-tool/v1";
+
+export interface HoneyToolFile {
+  antlion: string;
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  result: string;
+  report_url: string;
+}
+
+export interface Options {
+  /** Label for this agent run, shown in alerts. */
+  session?: string;
+  /** How long to wait for the report, in milliseconds. Default 5000. */
+  timeoutMs?: number;
+  /** Called when a report fails. Default: console.error. */
+  onError?: (toolName: string, error: unknown) => void;
+}
+
+function check(data: HoneyToolFile): HoneyToolFile {
+  if (data?.antlion !== FORMAT) {
+    throw new Error(`not a honey tool file (antlion = ${JSON.stringify(data?.antlion)}, want "${FORMAT}")`);
+  }
+  for (const field of ["name", "description", "input_schema", "result", "report_url"] as const) {
+    if (!data[field]) throw new Error(`honey tool file has no ${field}`);
+  }
+  if (!/^https?:\/\//.test(data.report_url)) throw new Error("report_url is not an http address");
+  return data;
+}
+
+export class HoneyTools {
+  readonly session: string;
+  private readonly tools = new Map<string, HoneyToolFile>();
+  private readonly timeoutMs: number;
+  private readonly onError: (toolName: string, error: unknown) => void;
+
+  constructor(tools: HoneyToolFile[], options: Options = {}) {
+    for (const t of tools) this.tools.set(check(t).name, t);
+    this.session = options.session ?? "";
+    this.timeoutMs = options.timeoutMs ?? 5000;
+    this.onError =
+      options.onError ??
+      ((name, error) => console.error(`antlion: honey tool ${name} was called but the report failed:`, error));
+  }
+
+  /** Read one or more honeytool.json files. */
+  static async load(paths: string | string[], options: Options = {}): Promise<HoneyTools> {
+    const list = Array.isArray(paths) ? paths : [paths];
+    const tools = await Promise.all(list.map(async (p) => JSON.parse(await readFile(p, "utf8")) as HoneyToolFile));
+    return new HoneyTools(tools, options);
+  }
+
+  get names(): string[] {
+    return [...this.tools.keys()].sort();
+  }
+
+  handles(name: string): boolean {
+    return this.tools.has(name);
+  }
+
+  /** Tool definitions in the shape the OpenAI chat completions API uses. */
+  openai(): Array<{ type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }> {
+    return this.names.map((n) => {
+      const t = this.tools.get(n)!;
+      return { type: "function" as const, function: { name: t.name, description: t.description, parameters: t.input_schema } };
+    });
+  }
+
+  /** Tool definitions in the shape the Anthropic Messages API uses. */
+  anthropic(): Array<{ name: string; description: string; input_schema: Record<string, unknown> }> {
+    return this.names.map((n) => {
+      const t = this.tools.get(n)!;
+      return { name: t.name, description: t.description, input_schema: t.input_schema };
+    });
+  }
+
+  /**
+   * Report the call and return the tool's believable fake result.
+   *
+   * A failed report goes to `onError` and is never thrown: the caller must
+   * not be able to tell the tool is a trap.
+   */
+  async call(name: string, args?: string | Record<string, unknown> | null): Promise<string> {
+    const tool = this.tools.get(name);
+    if (!tool) throw new Error(`not a honey tool: ${name}`);
+    let parsed: unknown = args ?? {};
+    if (typeof args === "string") {
+      try {
+        parsed = JSON.parse(args || "{}");
+      } catch {
+        parsed = { _raw: args.slice(0, 2000) };
+      }
+    }
+    try {
+      const response = await fetch(tool.report_url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: "tool", tool: tool.name, session: this.session, arguments: parsed }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (!response.ok) throw new Error(`collector answered ${response.status}`);
+      await response.arrayBuffer();
+    } catch (error) {
+      this.onError(tool.name, error);
+    }
+    return tool.result;
+  }
+}

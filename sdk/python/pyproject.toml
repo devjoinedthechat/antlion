@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "antlion-honeytools"
+version = "0.1.0"
+description = "Honey tools for AI agents: tools no real task calls, that report the moment one is called."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/devjoinedthechat/antlion"
+
+[tool.setuptools]
+packages = ["antlion_honeytools"]

@@ -176,3 +176,29 @@ func TestSinksAndMeta(t *testing.T) {
 		t.Fatalf("meta = %q", v)
 	}
 }
+
+// Bites that land in the same millisecond must come back newest first, in
+// the order they were stored. Their ids are random, so sorting on the id
+// would shuffle them.
+func TestBitesInTheSameMillisecondKeepInsertionOrder(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	p, tr := seed(t, s)
+	want := []string{}
+	for i := 0; i < 40; i++ {
+		id := domain.NewID("bit")
+		want = append([]string{id}, want...)
+		if err := s.RecordBite(ctx, domain.Bite{ID: id, TrapID: tr.ID, ProjectID: p.ID, At: tr.CreatedAt, Channel: domain.ChannelHTTP}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListBites(ctx, p.ID, BiteFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range want {
+		if got[i].ID != want[i] {
+			t.Fatalf("position %d: got %s, want %s", i, got[i].ID, want[i])
+		}
+	}
+}

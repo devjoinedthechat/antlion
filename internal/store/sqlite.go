@@ -274,7 +274,7 @@ func (s *SQLite) ListBites(ctx context.Context, projectID string, f BiteFilter) 
 		q += ` AND at<?`
 		args = append(args, ms(f.Before))
 	}
-	q += ` ORDER BY at DESC, id DESC LIMIT ?`
+	q += ` ORDER BY at DESC, rowid DESC LIMIT ?`
 	args = append(args, f.Limit)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {

@@ -1,0 +1,80 @@
+# Deploying antlion
+
+antlion is one binary and one SQLite file.
+
+```sh
+antlion serve \
+  --db /var/lib/antlion/antlion.db \
+  --collector :8080 \
+  --manage 127.0.0.1:8081 \
+  --public-url https://c.example.com
+```
+
+Most flags can also be set through an environment variable: `ANTLION_DB`, `ANTLION_COLLECTOR`, `ANTLION_MANAGE`, `ANTLION_PUBLIC_URL`, `ANTLION_DNS`, `ANTLION_DNS_ZONE`, `ANTLION_DNS_A`, `ANTLION_DNS_AAAA`, `ANTLION_DNS_NS`, `ANTLION_TRUSTED_PROXIES`, and `ANTLION_BLOCK_PRIVATE_SINKS=1`.
+
+## Two listeners
+
+| Listener | Serves | Who should reach it |
+|---|---|---|
+| `--collector` | bait addresses only: `/t/…`, `/m/…` | anything that might touch a trap |
+| `--manage` | the API under `/v1` and the dashboard | your team |
+
+The management listener binds to localhost by default. Reach it over a VPN or an authenticated proxy. Do not put it on the same public host name as the collector.
+
+## TLS
+
+antlion serves plain HTTP. Put a TLS-terminating proxy in front of the collector and set `--public-url` to the `https://` address, because that URL is written into every trap.
+
+Changing `--public-url` later changes what new renders say. Traps already planted keep pointing at the old address.
+
+## Behind a proxy
+
+By default the source of a bite is the peer address. Behind a proxy that would be the proxy.
+
+```sh
+antlion serve --trusted-proxies 10.0.0.0/8,192.168.0.0/16 ...
+```
+
+`X-Forwarded-For` is then read from the nearest hop outwards and stops at the first address that is not one of your proxies. Entries a client wrote itself are not believed.
+
+## DNS collector
+
+1. Pick a zone you control, such as `t.example.com`.
+2. At your DNS provider, delegate it to the antlion server:
+
+   ```
+   t.example.com.      NS   ns-antlion.example.com.
+   ns-antlion.example.com.  A    203.0.113.10
+   ```
+
+3. Start antlion with the DNS collector:
+
+   ```sh
+   antlion serve --dns :53 --dns-zone t.example.com --dns-a 203.0.113.10 --dns-ns ns-antlion.example.com ...
+   ```
+
+`--dns-a` is the address returned for trap names. Point it at the collector so that a web request following the lookup is recorded too.
+
+Port 53 needs root or the `CAP_NET_BIND_SERVICE` capability on Linux.
+
+## Alert destinations
+
+Set `--block-private-sinks` when people you don't fully trust can add destinations. antlion then refuses to send alerts to loopback, private and link-local addresses. Redirects are never followed.
+
+## The API key
+
+The key is printed once, on the first start with an empty database. Only its SHA-256 hash is stored.
+
+The dashboard session cookie is signed with a key kept in the database, so sessions survive a restart. Sessions last seven days.
+
+## Backups
+
+Copy the database with SQLite's online backup, not `cp`, while the server runs:
+
+```sh
+sqlite3 /var/lib/antlion/antlion.db ".backup '/backups/antlion.db'"
+```
+
+## Health
+
+`GET /healthz` on the collector answers `ok`.

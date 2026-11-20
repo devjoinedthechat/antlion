@@ -55,7 +55,7 @@ button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad
 {{if .}}<div class="wrap"><table>
 <thead><tr><th>When</th><th>Trap</th><th>Channel</th><th>Source</th><th>What</th></tr></thead>
 <tbody>{{range .}}<tr>
-<td title="{{.Bite.At.Format "2006-01-02 15:04:05 UTC"}}">{{ago .Bite.At}}</td>
+<td style="white-space:nowrap" title="{{.Bite.At.Format "2006-01-02 15:04:05 UTC"}}">{{ago .Bite.At}}</td>
 <td><a href="/traps/{{.Bite.TrapID}}">{{.TrapName}}</a></td>
 <td><span class="tag hot">{{.Bite.Channel}}</span></td>
 <td>{{if .Bite.SourceIP}}<code>{{.Bite.SourceIP}}</code>{{else}}<span class="muted">n/a</span>{{end}}{{if and .Bite.Client (ne .Bite.Client "none")}} <span class="tag">{{.Bite.Client}}</span>{{end}}</td>

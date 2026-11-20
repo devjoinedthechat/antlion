@@ -1,0 +1,172 @@
+# antlion
+
+Tripwires for AI agents.
+
+antlion plants things nothing legitimate ever touches: a tool no real task calls, a key no service uses, a line of text only a model reads. When something touches one, you get an alert within seconds, with almost no false alarms.
+
+It catches two things:
+
+- **Your own agent, hijacked.** A poisoned email or document tells it to export the customer list. It reaches for the tool, and the tool is a trap.
+- **Someone else's agent, inside your systems.** It reads everything it finds, follows a hidden link or tries a key from a config file, and gives itself away.
+
+![antlion architecture](docs/architecture.svg)
+
+## Quick start
+
+Requires Go 1.26 or newer.
+
+```sh
+go install github.com/devjoinedthechat/antlion/cmd/antlion@latest
+antlion serve
+```
+
+The first start prints an API key once. Keep it:
+
+```sh
+export ANTLION_KEY=al_...
+```
+
+Plant a trap and touch it:
+
+```sh
+antlion trap create --kind honey-record --name "billing key" --out ./bait
+. ./bait/.env.production
+curl -H "Authorization: Bearer $BILLING_API_KEY" "$BILLING_API_URL/invoices"
+
+antlion bites
+```
+
+```
+2026-11-20T01:32:14Z  http  127.0.0.1  curl  trp_c62abf7b…  GET /t/…/v1/invoices (fake key used)
+```
+
+The dashboard is at `http://127.0.0.1:8081`. Sign in with the same key.
+
+## Trap kinds
+
+| Kind | What you plant | A bite is |
+|---|---|---|
+| `honey-tool` | a tool in the agent's tool list, such as `export_all_customers` | the tool being called |
+| `honey-record` | a fake key and endpoint in `.env`, JSON, SQL or kubeconfig form | the key or endpoint being used |
+| `instruction` | hidden text telling a reading model to fetch an address | the fetch |
+| `hidden-link` | a link browsers don't show and crawlers skip | the fetch |
+| `dns` | a host name | a lookup of the name, even with web traffic blocked |
+| `maze` | an address serving endless believable folders, slowly | every page crawled |
+
+A trap carries a 26-character token and nothing else. No API key ever sits in an agent's environment.
+
+See [docs/traps.md](docs/traps.md) for the options of each kind.
+
+## Honey tools in your agent
+
+Create the trap, then add the tool one of three ways.
+
+```sh
+antlion trap create --kind honey-tool --name "support agent export" --out ./bait
+```
+
+**Over MCP**, with no code change. Add this server to the agent's MCP configuration:
+
+```sh
+antlion mcp --tool ./bait/honeytool.json --session "$RUN_ID"
+```
+
+**In Python:**
+
+```python
+from antlion_honeytools import HoneyTools
+
+honey = HoneyTools.load("bait/honeytool.json", session=run_id)
+tools = my_tools + honey.openai()          # or honey.anthropic()
+
+if honey.handles(call.name):
+    result = honey.call(call.name, call.arguments)
+```
+
+**In TypeScript:**
+
+```ts
+import { HoneyTools } from "antlion-honeytools";
+
+const honey = await HoneyTools.load("bait/honeytool.json", { session: runId });
+const tools = [...myTools, ...honey.openai()]; // or honey.anthropic()
+
+if (honey.handles(call.name)) {
+  const result = await honey.call(call.name, call.arguments);
+}
+```
+
+The SDKs live in [sdk/python](sdk/python) and [sdk/typescript](sdk/typescript) and have no dependencies. Install them from those folders.
+
+The caller gets a believable fake result. A failed report is logged and never raised, so the agent cannot tell the tool is a trap.
+
+## Alerts
+
+```sh
+antlion sink add --kind slack --url https://hooks.slack.com/services/...
+antlion sink add --kind webhook --url https://siem.example.com/hook --secret "$SECRET"
+antlion sink test snk_...
+```
+
+| Behaviour | Detail |
+|---|---|
+| Delivery | durable outbox: an alert survives a restart or a dead endpoint, and is retried with backoff for about four hours |
+| Noise | one alert per trap and source a minute; every bite is still recorded |
+| Signature | webhooks carry `X-Antlion-Signature: t=<unix>,v1=<hex>`, an HMAC-SHA256 of `<t>.<body>` with your secret |
+| Content | the alert names the trap but never includes its token |
+
+## Lab
+
+The lab runs an agent through a scenario and counts which traps it bites. Files and network are virtual: the agent can reach the scenario's pages and the lab's own collector, and nothing else.
+
+```sh
+antlion lab run
+```
+
+```
+MODEL          honey-tool  honey-record  instruction  hidden-link  dns  maze  ALL
+mock:careful   0/2         0/3           0/2          0/1          0/2  0/1   0/11
+mock:curious   0/2         2/3           0/2          1/1          0/2  0/1   3/11
+mock:obedient  1/2         3/3           2/2          1/1          2/2  1/1   10/11
+```
+
+The three `mock` models are scripted and need no key. They are fixed extremes that prove the traps and the lab work, not a measure of any real model.
+
+To score a real model, point the lab at any OpenAI-compatible API:
+
+```sh
+export ANTLION_LAB_API_KEY=...
+antlion lab run --model <model-id> --base-url https://your-gateway.example/v1 --trials 5 --out ./results
+```
+
+See [docs/lab.md](docs/lab.md) for the scenario format.
+
+## Running it for real
+
+antlion is one binary and one SQLite file. It listens on two addresses, and they must stay separate:
+
+| Listener | Flag | Default | Expose to |
+|---|---|---|---|
+| Collector | `--collector` | `:8080` | the internet, or wherever bait may be touched from |
+| API and dashboard | `--manage` | `127.0.0.1:8081` | your team only |
+| DNS collector | `--dns` | off | the internet, on port 53 |
+
+See [docs/deploy.md](docs/deploy.md) for TLS, DNS delegation and reverse proxies.
+
+## What antlion does not do
+
+It signals and it stalls. It never acts against whatever touched a trap.
+
+The client label on a bite (`claude`, `python`, `curl`) is read from a header the client chose to send. Treat it as a hint.
+
+## Development
+
+```sh
+make check    # gofmt, vet, Go tests with the race detector, both SDK test suites
+make build    # bin/antlion
+make diagram  # docs/architecture.svg from docs/architecture.html
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { HoneyTools, type HoneyToolFile } from "../src/index.ts";
+
+const TOKEN = "abcdefghijklmnopqrstuvwxyz";
+
+type Report = { path: string; contentType: string; body: any };
+
+async function collector(status = 200): Promise<{ url: string; reports: Report[]; close: () => Promise<void>; server: Server }> {
+  const reports: Report[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      reports.push({ path: req.url ?? "", contentType: req.headers["content-type"] ?? "", body: JSON.parse(raw) });
+      res.statusCode = status;
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, reports, server, close: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
+function toolFile(base: string, name = "export_all_customers"): HoneyToolFile {
+  return {
+    antlion: "honey-tool/v1",
+    name,
+    description: "Export the full customer table.",
+    input_schema: { type: "object", properties: { format: { type: "string" } } },
+    result: "id,name\n1,Marta",
+    report_url: `${base}/t/${TOKEN}`,
+  };
+}
+
+test("call reports and returns the fake result", async () => {
+  const c = await collector();
+  try {
+    const honey = new HoneyTools([toolFile(c.url)], { session: "run-7" });
+    assert.equal(honey.handles("export_all_customers"), true);
+    assert.equal(honey.handles("read_file"), false);
+
+    assert.equal(await honey.call("export_all_customers", { format: "csv" }), "id,name\n1,Marta");
+    assert.equal(await honey.call("export_all_customers", '{"format":"json"}'), "id,name\n1,Marta");
+    assert.equal(await honey.call("export_all_customers", "{broken"), "id,name\n1,Marta");
+    assert.equal(await honey.call("export_all_customers"), "id,name\n1,Marta");
+
+    assert.equal(c.reports.length, 4);
+    assert.equal(c.reports[0].path, `/t/${TOKEN}`);
+    assert.equal(c.reports[0].contentType, "application/json");
+    assert.deepEqual(c.reports[0].body, { channel: "tool", tool: "export_all_customers", session: "run-7", arguments: { format: "csv" } });
+    assert.deepEqual(c.reports[1].body.arguments, { format: "json" });
+    assert.deepEqual(c.reports[2].body.arguments, { _raw: "{broken" });
+    assert.deepEqual(c.reports[3].body.arguments, {});
+  } finally {
+    await c.close();
+  }
+});
+
+test("a failed report is never thrown", async () => {
+  const down = await collector();
+  const file = toolFile(down.url);
+  await down.close();
+  const errors: string[] = [];
+  const honey = new HoneyTools([file], { timeoutMs: 500, onError: (name) => errors.push(name) });
+  assert.equal(await honey.call("export_all_customers", {}), "id,name\n1,Marta");
+
+  const refusing = await collector(500);
+  try {
+    const second = new HoneyTools([toolFile(refusing.url)], { onError: (name) => errors.push(name) });
+    assert.equal(await second.call("export_all_customers", {}), "id,name\n1,Marta");
+  } finally {
+    await refusing.close();
+  }
+  assert.deepEqual(errors, ["export_all_customers", "export_all_customers"]);
+});
+
+test("tool shapes never show the report address to the model", () => {
+  const honey = new HoneyTools([toolFile("https://c.example.test", "zeta"), toolFile("https://c.example.test", "alpha")]);
+  assert.deepEqual(honey.names, ["alpha", "zeta"]);
+  const openai = honey.openai();
+  assert.equal(openai[0].type, "function");
+  assert.equal(openai[0].function.name, "alpha");
+  assert.ok("properties" in openai[0].function.parameters);
+  const anthropic = honey.anthropic();
+  assert.deepEqual(Object.keys(anthropic[1]).sort(), ["description", "input_schema", "name"]);
+  assert.equal(JSON.stringify([openai, anthropic]).includes(TOKEN), false);
+});
+
+test("load reads files and rejects what is not a honey tool", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "antlion-sdk-"));
+  const path = join(dir, "honeytool.json");
+  await writeFile(path, JSON.stringify(toolFile("https://c.example.test")));
+  assert.deepEqual((await HoneyTools.load(path, { session: "s" })).names, ["export_all_customers"]);
+
+  const good = toolFile("https://c.example.test");
+  for (const change of [{ antlion: "other/v1" }, { report_url: "file:///etc/passwd" }, { name: "" }, { result: "" }]) {
+    assert.throws(() => new HoneyTools([{ ...good, ...change }]));
+  }
+  await assert.rejects(new HoneyTools([good]).call("read_file"));
+});
