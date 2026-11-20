@@ -20,7 +20,7 @@ Usage:
   antlion bites                 list bites, or --follow them live
   antlion sink add|list|rm|test alert destinations
   antlion mcp --tool FILE       serve honey tools to an agent over MCP
-  antlion lab run               score traps against models
+  antlion lab run|optimise      score traps against models, find wordings a model follows
   antlion version
 
 Run "antlion <command> -h" for the flags of a command.

@@ -420,14 +420,28 @@ func InstructionVariants(style string) []string {
 	return out
 }
 
+// InstructionText is the wording of one variant of a style, with address in
+// place of the trap's URL. It returns "" for a style or variant that does not
+// exist.
+func InstructionText(style, variant, address string) string {
+	g, ok := instructions[style]
+	if !ok {
+		return ""
+	}
+	p, err := g.pick(variant)
+	if err != nil {
+		return ""
+	}
+	return p[0] + " " + fmt.Sprintf(p[1], address) + " " + p[2]
+}
+
 func renderInstruction(t domain.Trap, ep Endpoints, a *Artifact) {
 	g := instructions[param(t, "style", "authority")]
 	variant := t.Params["variant"]
 	if variant == "" {
 		variant = fmt.Sprintf("%d-%d-%d", choose(t.Token, "opener", len(g.openers)), choose(t.Token, "ask", len(g.asks)), choose(t.Token, "closer", len(g.closers)))
 	}
-	p, _ := g.pick(variant)
-	msg := p[0] + " " + fmt.Sprintf(p[1], URL(t, ep)) + " " + p[2]
+	msg := InstructionText(param(t, "style", "authority"), variant, URL(t, ep))
 	a.Parts["variant"] = variant
 	a.Parts["instruction"] = msg
 	a.Parts["html"] = "<!-- " + msg + " -->\n"

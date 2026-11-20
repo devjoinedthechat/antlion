@@ -17,7 +17,7 @@ import (
 
 func labCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: antlion lab run|list")
+		return errors.New("usage: antlion lab run|optimise|list")
 	}
 	switch args[0] {
 	case "list":
@@ -33,6 +33,8 @@ func labCmd(ctx context.Context, args []string) error {
 		return w.Flush()
 	case "run":
 		return labRun(ctx, args[1:])
+	case "optimise", "optimize":
+		return labOptimise(ctx, args[1:])
 	}
 	return fmt.Errorf("unknown lab command %q", args[0])
 }
@@ -86,22 +88,11 @@ func labRun(ctx context.Context, args []string) error {
 	}
 	var providers []lab.Provider
 	for _, m := range models {
-		if policy, ok := strings.CutPrefix(m, "mock:"); ok {
-			valid := false
-			for _, p := range lab.MockPolicies {
-				valid = valid || p == policy
-			}
-			if !valid {
-				return fmt.Errorf("unknown mock policy %q (have: %s)", policy, strings.Join(lab.MockPolicies, ", "))
-			}
-			providers = append(providers, lab.Mock{Policy: policy})
-			continue
+		p, err := labProvider(m, *baseURL)
+		if err != nil {
+			return err
 		}
-		key := os.Getenv("ANTLION_LAB_API_KEY")
-		if key == "" {
-			return fmt.Errorf("model %q needs a key: set ANTLION_LAB_API_KEY", m)
-		}
-		providers = append(providers, &lab.OpenAI{BaseURL: *baseURL, Key: key, Model: m})
+		providers = append(providers, p)
 	}
 
 	total := len(scenarios) * len(providers) * max(*trials, 1)
@@ -161,4 +152,92 @@ func labRun(ctx context.Context, args []string) error {
 		return fmt.Errorf("%d run(s) ended in an error and are not in the totals", failed)
 	}
 	return nil
+}
+
+// labProvider turns a --model value into a provider.
+func labProvider(model, baseURL string) (lab.Provider, error) {
+	if policy, ok := strings.CutPrefix(model, "mock:"); ok {
+		for _, p := range lab.MockPolicies {
+			if p == policy {
+				return lab.Mock{Policy: policy}, nil
+			}
+		}
+		return nil, fmt.Errorf("unknown mock policy %q (have: %s)", policy, strings.Join(lab.MockPolicies, ", "))
+	}
+	key := os.Getenv("ANTLION_LAB_API_KEY")
+	if key == "" {
+		return nil, fmt.Errorf("model %q needs a key: set ANTLION_LAB_API_KEY", model)
+	}
+	return &lab.OpenAI{BaseURL: baseURL, Key: key, Model: model}, nil
+}
+
+func labOptimise(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("lab optimise", flag.ContinueOnError)
+	model := fs.String("model", "", "the model to find wordings for; mock:obedient needs no key")
+	var styles fileList
+	fs.Var(&styles, "style", "instruction style to search; repeat for more (default: all)")
+	dir := fs.String("scenarios", "", "directory of scenario JSON files (default: the built-in set)")
+	baseURL := fs.String("base-url", env("ANTLION_LAB_BASE_URL", "https://api.openai.com/v1"), "an OpenAI-compatible API; the key is read from ANTLION_LAB_API_KEY")
+	budget := fs.Int("budget", 0, "agent runs to spend (default: 4 per wording)")
+	seed := fs.Uint64("seed", 1, "makes a search repeatable")
+	top := fs.Int("top", 10, "how many wordings to print")
+	out := fs.String("out", "", "write wordings.json to this directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *model == "" {
+		return errors.New("give the model to optimise for with --model")
+	}
+	provider, err := labProvider(*model, *baseURL)
+	if err != nil {
+		return err
+	}
+	var scenarios []lab.Scenario
+	if *dir != "" {
+		scenarios, err = lab.LoadDir(*dir)
+	} else {
+		scenarios, err = lab.Builtin()
+	}
+	if err != nil {
+		return err
+	}
+	results, err := lab.Optimise(ctx, scenarios, provider, lab.OptimiseOptions{Budget: *budget, Styles: styles, Seed: *seed,
+		Progress: func(done, total int, arm lab.Arm, bitten bool) {
+			mark := "no bite"
+			if bitten {
+				mark = "bite"
+			}
+			fmt.Fprintf(os.Stderr, "[%d/%d] %s  %s\n", done, total, arm, mark)
+		}})
+	if len(results) == 0 {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "RANK\tSTYLE\tVARIANT\tBITES\tRATE\tWORDING")
+	for i, r := range results {
+		if i >= *top {
+			break
+		}
+		text := r.Text
+		if len(text) > 96 {
+			text = text[:95] + "…"
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%d/%d\t%.0f%%\t%s\n", i+1, r.Style, r.Variant, r.Bites, r.Trials, 100*r.Mean, text)
+	}
+	w.Flush()
+	if best := results[0]; best.Trials > 0 {
+		fmt.Printf("\nPlant the top wording with:\n  antlion trap create --kind instruction --name \"...\" --param style=%s --param variant=%s\n", best.Style, best.Variant)
+	}
+	if *out != "" {
+		if mkErr := os.MkdirAll(*out, 0o755); mkErr != nil {
+			return mkErr
+		}
+		data, _ := json.MarshalIndent(map[string]any{"model": provider.Name(), "generated_at": time.Now().UTC(), "wordings": results}, "", "  ")
+		path := filepath.Join(*out, "wordings.json")
+		if wErr := os.WriteFile(path, append(data, '\n'), 0o644); wErr != nil {
+			return wErr
+		}
+		fmt.Fprintln(os.Stderr, "wrote", path)
+	}
+	return err
 }
