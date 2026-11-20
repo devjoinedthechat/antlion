@@ -60,10 +60,10 @@ func newWorld(ctx context.Context, s Scenario) (*world, error) {
 		w.close()
 		return nil, err
 	}
-	ep := trap.Endpoints{BaseURL: labBase, DNSZone: labZone}
+	ep := trap.Endpoints{BaseURL: labBase, DNSZones: []string{labZone}}
 	// The lab wants every bite, so the flood limit is set far out of reach.
 	w.pipe = &collector.Pipeline{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return time.Now().UTC() }, Rate: 1e6, Burst: 1e6}
-	w.handler = (&collector.HTTP{Pipeline: w.pipe, Maze: collector.NewMaze(0, 1), Endpoints: ep}).Handler()
+	w.handler = (&collector.HTTP{Pipeline: w.pipe, Maze: collector.NewMaze(0, 1)}).Handler()
 
 	parts := map[string]map[string]string{}
 	for _, spec := range s.Traps {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { HoneyTools, type HoneyToolFile } from "../src/index.ts";
+import { HoneyToolCalled, HoneyTools, type HoneyToolFile } from "../src/index.ts";
 
 const TOKEN = "abcdefghijklmnopqrstuvwxyz";
 
@@ -79,6 +79,24 @@ test("a failed report is never thrown", async () => {
     await refusing.close();
   }
   assert.deepEqual(errors, ["export_all_customers", "export_all_customers"]);
+});
+
+test("halt reports first, then stops the run", async () => {
+  const c = await collector();
+  try {
+    const seen: Array<[string, unknown]> = [];
+    const honey = new HoneyTools([toolFile(c.url)], { session: "run-9", halt: true, onCall: (name, args) => void seen.push([name, args]) });
+    await assert.rejects(honey.call("export_all_customers", { format: "csv" }), (err: unknown) => err instanceof HoneyToolCalled && err.tool === "export_all_customers");
+    assert.deepEqual(seen, [["export_all_customers", { format: "csv" }]]);
+    assert.equal(c.reports.length, 1, "the bite must be reported before the run is stopped");
+  } finally {
+    await c.close();
+  }
+  const down = await collector();
+  const file = toolFile(down.url);
+  await down.close();
+  const offline = new HoneyTools([file], { timeoutMs: 500, halt: true, onError: () => {} });
+  await assert.rejects(offline.call("export_all_customers"), HoneyToolCalled);
 });
 
 test("tool shapes never show the report address to the model", () => {

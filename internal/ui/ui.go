@@ -47,8 +47,16 @@ func New(svc *api.Service, cookieKey []byte) *UI {
 		"ago":   func(t time.Time) string { return ago(svc.Now().Sub(t)) },
 		"deref": func(t *time.Time) time.Time { return *t },
 		"what":  what,
+		"add":   func(a, b int) int { return a + b },
+		"span": func(first, last time.Time) string {
+			a, b := ago(svc.Now().Sub(first)), ago(svc.Now().Sub(last))
+			if a == b {
+				return a
+			}
+			return a + " to " + b
+		},
 	}
-	for _, page := range []string{"login", "index", "bites", "trap_new", "trap", "sinks"} {
+	for _, page := range []string{"login", "index", "bites", "map", "trap_new", "trap", "sinks"} {
 		u.pages[page] = template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/base.html", "templates/"+page+".html"))
 	}
 	return u
@@ -97,6 +105,7 @@ func (u *UI) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", u.logout)
 	mux.HandleFunc("GET /{$}", u.session(u.index))
 	mux.HandleFunc("GET /bites", u.session(u.bites))
+	mux.HandleFunc("GET /map", u.session(u.mapPage))
 	mux.HandleFunc("GET /traps/new", u.session(u.trapNew))
 	mux.HandleFunc("POST /traps", u.session(u.trapCreate))
 	mux.HandleFunc("GET /traps/{id}", u.session(u.trap))
@@ -151,6 +160,7 @@ type page struct {
 	Presets  []string
 	Styles   []string
 	HasDNS   bool
+	Map      *mapView
 }
 
 type biteRow struct {
@@ -268,7 +278,7 @@ func (u *UI) bites(w http.ResponseWriter, r *http.Request, p domain.Project) {
 }
 
 func (u *UI) trapNew(w http.ResponseWriter, r *http.Request, p domain.Project) {
-	u.render(w, r, "trap_new", 200, page{Project: &p, Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), HasDNS: u.Service.Endpoints.DNSZone != ""})
+	u.render(w, r, "trap_new", 200, page{Project: &p, Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), HasDNS: u.Service.Endpoints.Zone() != ""})
 }
 
 // paramFor is the one form field each kind reads.
@@ -281,17 +291,22 @@ var paramFor = map[domain.Kind]string{
 
 func (u *UI) trapCreate(w http.ResponseWriter, r *http.Request, p domain.Project) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	in := api.TrapInput{Kind: domain.Kind(r.PostFormValue("kind")), Name: r.PostFormValue("name"), Note: r.PostFormValue("note")}
+	in := api.TrapInput{Kind: domain.Kind(r.PostFormValue("kind")), Name: r.PostFormValue("name"), Note: r.PostFormValue("note"),
+		Location: r.PostFormValue("location"), Params: map[string]string{}}
+	fields := []string{trap.ParamBase, trap.ParamPath}
 	if field, ok := paramFor[in.Kind]; ok {
+		fields = append(fields, field)
+	}
+	for _, field := range fields {
 		if v := strings.TrimSpace(r.PostFormValue(field)); v != "" {
-			in.Params = map[string]string{field: v}
+			in.Params[field] = v
 		}
 	}
 	t, _, err := u.Service.CreateTrap(r.Context(), p.ID, in)
 	var bad api.InputError
 	if errors.As(err, &bad) {
 		u.render(w, r, "trap_new", http.StatusBadRequest, page{Project: &p, Flash: bad.Error(), FlashErr: true,
-			Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), HasDNS: u.Service.Endpoints.DNSZone != ""})
+			Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), HasDNS: u.Service.Endpoints.Zone() != ""})
 		return
 	}
 	if err != nil {

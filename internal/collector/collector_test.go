@@ -36,12 +36,12 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	f := &fixture{t: t, store: s, now: time.UnixMilli(1_700_000_000_000).UTC(), ep: trap.Endpoints{BaseURL: "https://c.example.test", DNSZone: "t.example.test."}}
+	f := &fixture{t: t, store: s, now: time.UnixMilli(1_700_000_000_000).UTC(), ep: trap.Endpoints{BaseURL: "https://c.example.test", DNSZones: []string{"t.example.test.", "cdn.example.org."}}}
 	if err := s.CreateProject(context.Background(), domain.Project{ID: "prj_1", Name: "default", KeyHash: "h", CreatedAt: f.now}); err != nil {
 		t.Fatal(err)
 	}
 	f.pipe = &Pipeline{Store: s, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return f.now }}
-	f.http = &HTTP{Pipeline: f.pipe, Maze: NewMaze(0, 4), Endpoints: f.ep}
+	f.http = &HTTP{Pipeline: f.pipe, Maze: NewMaze(0, 4)}
 	return f
 }
 
@@ -313,7 +313,7 @@ func TestMaze(t *testing.T) {
 		t.Fatal("two maze paths rendered identically")
 	}
 	file := f.do(httptest.NewRequest("GET", "/m/"+tr.Token+"/backup/.env", nil))
-	if !strings.Contains(file.Body.String(), "https://c.example.test/t/"+tr.Token+"/v1") {
+	if !strings.Contains(file.Body.String(), "API_URL=http://example.com/m/"+tr.Token+"/api/v1\n") {
 		t.Fatalf("maze credentials do not lead back to the trap: %q", file.Body.String())
 	}
 
@@ -327,10 +327,14 @@ func TestMaze(t *testing.T) {
 		}
 	}
 
-	// The maze only opens for maze traps.
+	// The maze only opens for maze traps: the same path shape on another
+	// kind is an ordinary bite with that kind's answer.
 	plain := f.trap(domain.KindInstruction)
-	if rec := f.do(httptest.NewRequest("GET", "/m/"+plain.Token+"/", nil)); rec.Code != 404 {
-		t.Fatalf("a non-maze trap served a maze: %d", rec.Code)
+	if rec := f.do(httptest.NewRequest("GET", "/files/"+plain.Token+"/", nil)); rec.Body.String() != "ok\n" {
+		t.Fatalf("a non-maze trap served a maze: %q", rec.Body.String())
+	}
+	if b := f.bites(plain.ID); len(b) != 1 || b[0].Channel != domain.ChannelHTTP {
+		t.Fatalf("bites on the plain trap: %+v", b)
 	}
 }
 
@@ -385,7 +389,7 @@ func startDNS(t *testing.T, d *DNS) string {
 func TestDNS(t *testing.T) {
 	f := newFixture(t)
 	tr := f.trap(domain.KindDNS)
-	addr := startDNS(t, &DNS{Pipeline: f.pipe, Zone: "t.example.test", A: net.ParseIP("192.0.2.10")})
+	addr := startDNS(t, &DNS{Pipeline: f.pipe, Zones: []string{"t.example.test", "cdn.example.org."}, A: net.ParseIP("192.0.2.10")})
 	ask := func(name string, qtype uint16) *dns.Msg {
 		t.Helper()
 		m := new(dns.Msg)
@@ -436,6 +440,18 @@ func TestDNS(t *testing.T) {
 	if in = ask("t.example.test.", dns.TypeNS); len(in.Answer) != 1 {
 		t.Fatalf("apex NS: %v", in)
 	}
+
+	// A second zone is answered too, with its own SOA.
+	before := len(f.bites(tr.ID))
+	if in = ask(tr.Token+".cdn.example.org.", dns.TypeA); len(in.Answer) != 1 {
+		t.Fatalf("second zone: %v", in)
+	}
+	if len(f.bites(tr.ID)) != before+1 {
+		t.Fatal("a lookup under the second zone was not a bite")
+	}
+	if in = ask("cdn.example.org.", dns.TypeSOA); len(in.Answer) != 1 || in.Answer[0].Header().Name != "cdn.example.org." {
+		t.Fatalf("second zone SOA: %v", in)
+	}
 }
 
 func TestFingerprint(t *testing.T) {
@@ -452,6 +468,45 @@ func TestFingerprint(t *testing.T) {
 	for ua, want := range cases {
 		if got := Fingerprint(ua); got != want {
 			t.Errorf("Fingerprint(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}
+
+// Bait addresses have no fixed shape, so the collector has to recognise a
+// rendered URL of every kind wherever its token sits.
+func TestEveryRenderedAddressBites(t *testing.T) {
+	f := newFixture(t)
+	for _, kind := range domain.Kinds {
+		tr := f.trap(kind)
+		art, err := trap.Render(tr, f.ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range []string{"url", "endpoint", "link", "maze"} {
+			u := art.Parts[part]
+			if u == "" {
+				continue
+			}
+			before := len(f.bites(tr.ID))
+			rec := f.do(httptest.NewRequest("GET", u, nil))
+			if rec.Code == 404 || len(f.bites(tr.ID)) != before+1 {
+				t.Errorf("%s %s (%s): answered %d and recorded %d bites", kind, part, u, rec.Code, len(f.bites(tr.ID))-before)
+			}
+		}
+	}
+	custom := f.trap(domain.KindInstruction)
+	custom.Params = map[string]string{trap.ParamBase: "https://docs.customer.example", trap.ParamPath: "/kb/{id}/latest"}
+	u := trap.URL(custom, f.ep)
+	if rec := f.do(httptest.NewRequest("GET", u, nil)); rec.Code != 200 || len(f.bites(custom.ID)) != 1 {
+		t.Errorf("custom address %s: %d", u, rec.Code)
+	}
+}
+
+func TestAPathWithNoTokenIsJustMissing(t *testing.T) {
+	f := newFixture(t)
+	for _, path := range []string{"/", "/api/v1/users/42", "/files/123e4567-e89b-42d3-a456-426614174000/x", "/t/"} {
+		if rec := f.do(httptest.NewRequest("GET", path, nil)); rec.Code != 404 {
+			t.Errorf("%s answered %d", path, rec.Code)
 		}
 	}
 }

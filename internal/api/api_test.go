@@ -16,6 +16,7 @@ import (
 	"github.com/devjoinedthechat/antlion/internal/alert"
 	"github.com/devjoinedthechat/antlion/internal/domain"
 	"github.com/devjoinedthechat/antlion/internal/store"
+	"github.com/devjoinedthechat/antlion/internal/token"
 	"github.com/devjoinedthechat/antlion/internal/trap"
 )
 
@@ -96,7 +97,7 @@ func TestTrapLifecycleAndTenantIsolation(t *testing.T) {
 	tr := out["trap"].(map[string]any)
 	id, tok := tr["id"].(string), tr["token"].(string)
 	files := out["artifact"].(map[string]any)["files"].([]any)
-	if !strings.Contains(files[0].(map[string]any)["content"].(string), "https://c.example.test/t/"+tok) {
+	if !strings.Contains(files[0].(map[string]any)["content"].(string), "https://c.example.test/") || !strings.Contains(files[0].(map[string]any)["content"].(string), token.UUID(tok)) {
 		t.Fatalf("the artifact does not point at the trap: %v", files)
 	}
 

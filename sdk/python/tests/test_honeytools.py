@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 
-from antlion_honeytools import HoneyTool, HoneyTools
+from antlion_honeytools import HoneyTool, HoneyToolCalled, HoneyTools
 
 TOKEN = "abcdefghijklmnopqrstuvwxyz"
 
@@ -81,6 +81,22 @@ class HoneyToolsTest(unittest.TestCase):
         honey = HoneyTools([HoneyTool(tool_file(refusing.url))])
         with self.assertLogs("antlion_honeytools", level="ERROR"):
             self.assertEqual(honey.call("export_all_customers", {}), "id,name\n1,Marta")
+
+    def test_halt_reports_first_then_stops_the_run(self):
+        seen = []
+        honey = HoneyTools([HoneyTool(tool_file(self.collector.url))], session="run-9", on_call=lambda name, args: seen.append((name, args)), halt=True)
+        with self.assertRaises(HoneyToolCalled) as caught:
+            honey.call("export_all_customers", {"format": "csv"})
+        self.assertEqual(caught.exception.tool, "export_all_customers")
+        self.assertEqual(seen, [("export_all_customers", {"format": "csv"})])
+        self.assertEqual(len(self.collector.reports), 1, "the bite must be reported before the run is stopped")
+
+    def test_halt_still_stops_the_run_when_the_report_fails(self):
+        data = tool_file(self.collector.url)
+        self.collector.close()
+        honey = HoneyTools([HoneyTool(data)], timeout=0.5, halt=True)
+        with self.assertLogs("antlion_honeytools", level="ERROR"), self.assertRaises(HoneyToolCalled):
+            honey.call("export_all_customers", {})
 
     def test_tool_shapes(self):
         honey = HoneyTools([HoneyTool(tool_file("https://c.example.test", "zeta")), HoneyTool(tool_file("https://c.example.test", "alpha"))])

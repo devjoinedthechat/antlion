@@ -107,7 +107,7 @@ func TestServeEndToEnd(t *testing.T) {
 	}
 
 	m := new(dns.Msg)
-	m.SetQuestion(trap.Host(name.Trap, trap.Endpoints{DNSZone: "t.antlion.test."})+".", dns.TypeA)
+	m.SetQuestion(trap.Host(name.Trap, trap.Endpoints{DNSZones: []string{"t.antlion.test."}})+".", dns.TypeA)
 	in, _, err := new(dns.Client).Exchange(m, dnsAddr)
 	if err != nil || len(in.Answer) != 1 {
 		t.Fatalf("dns: %v %v", in, err)

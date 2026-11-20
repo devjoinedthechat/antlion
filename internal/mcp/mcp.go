@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -53,9 +52,8 @@ func CheckTool(h trap.HoneyTool) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("report_url %q is not an http address", h.ReportURL)
 	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || parts[len(parts)-2] != "t" || !token.Valid(parts[len(parts)-1]) {
-		return fmt.Errorf("report_url %q does not end in /t/<token>", h.ReportURL)
+	if _, _, ok := token.FromPath(u.Path); !ok {
+		return fmt.Errorf("report_url %q carries no trap token", h.ReportURL)
 	}
 	return nil
 }
@@ -94,6 +92,10 @@ type Server struct {
 	Session string // identifies this agent run in alerts
 	Client  *http.Client
 	Log     *slog.Logger
+	// OnCall, when set, runs after a honey tool call has been reported. It
+	// is how the operator contains a hijacked run, for example by ending
+	// the agent process.
+	OnCall func(tool, session string)
 
 	writeMu sync.Mutex
 	pending sync.WaitGroup
@@ -203,6 +205,9 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 				defer cancel()
 				if err := Report(rctx, s.Client, t, s.Session, p.Arguments); err != nil {
 					s.Log.Error("honey tool called but the report failed", "tool", t.Name, "err", err)
+				}
+				if s.OnCall != nil {
+					s.OnCall(t.Name, s.Session)
 				}
 			}()
 			return map[string]any{"content": []map[string]any{{"type": "text", "text": t.Result}}, "isError": false}, nil

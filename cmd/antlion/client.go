@@ -131,16 +131,17 @@ func trapCmd(ctx context.Context, args []string) error {
 		fs := flag.NewFlagSet("trap create", flag.ContinueOnError)
 		kind := fs.String("kind", "", "honey-tool, honey-record, instruction, hidden-link, dns or maze")
 		name := fs.String("name", "", "a name you will recognise in an alert")
-		note := fs.String("note", "", "shown in alerts: where it is planted, who to call")
+		note := fs.String("note", "", "shown in alerts: who to call")
+		location := fs.String("location", "", "where it is planted, such as \"support agent\"; groups traps on the map")
 		out := fs.String("out", "", "write the bait files to this directory")
 		asJSON := fs.Bool("json", false, "print JSON")
 		p := params{}
-		fs.Var(p, "param", "kind-specific option as key=value: preset=, style=, service=, label=")
+		fs.Var(p, "param", "option as key=value; see docs/traps.md")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		var r trapResult
-		if err := c.call(ctx, "POST", "/v1/traps", map[string]any{"kind": *kind, "name": *name, "note": *note, "params": p}, &r); err != nil {
+		if err := c.call(ctx, "POST", "/v1/traps", map[string]any{"kind": *kind, "name": *name, "note": *note, "location": *location, "params": p}, &r); err != nil {
 			return err
 		}
 		return showTrap(r, *out, *asJSON)

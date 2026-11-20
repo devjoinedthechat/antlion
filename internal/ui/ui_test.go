@@ -97,7 +97,7 @@ func TestCreateTrapShowsBaitAndBites(t *testing.T) {
 	s := newSite(t)
 	s.login()
 	code, body := s.post("/traps", url.Values{"kind": {"honey-record"}, "name": {"billing <key>"}, "service": {"ledger"}, "preset": {"ignored"}})
-	if code != 200 || !strings.Contains(body, "LEDGER_API_KEY=sk_live_") {
+	if code != 200 || !regexp.MustCompile(`LEDGER_API_KEY=[A-Za-z_-]*[0-9a-f]{32}`).MatchString(body) {
 		t.Fatalf("trap page: %d %s", code, body)
 	}
 	if strings.Contains(body, "billing <key>") || !strings.Contains(body, "billing &lt;key&gt;") {

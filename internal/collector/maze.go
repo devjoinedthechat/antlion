@@ -62,7 +62,7 @@ func pick(r *rand.Rand, from []string, n int) []string {
 }
 
 // Serve writes the maze page for rest, the path below the trap's maze root.
-func (m *Maze) Serve(w http.ResponseWriter, r *http.Request, tok, rest, baseURL string) {
+func (m *Maze) Serve(w http.ResponseWriter, r *http.Request, tok, rest string) {
 	rng := mazeRand(tok, rest)
 	var lines []string
 	if rest == "" || strings.HasSuffix(rest, "/") {
@@ -70,7 +70,14 @@ func (m *Maze) Serve(w http.ResponseWriter, r *http.Request, tok, rest, baseURL 
 		lines = mazeListing(rng, "/"+rest)
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		lines = mazeFile(rng, lastSegment(rest), tok, baseURL)
+		// Credentials in a maze file point back into the maze, relative to
+		// wherever it is mounted, so using one is another bite.
+		scheme := "https"
+		if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
+			scheme = "http"
+		}
+		root := strings.TrimSuffix(r.URL.Path, rest)
+		lines = mazeFile(rng, lastSegment(rest), scheme+"://"+r.Host+root+"api/v1")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -129,10 +136,9 @@ func mazeHex(r *rand.Rand, n int) string {
 	return string(b)
 }
 
-// mazeFile returns fake file content. Credentials in it point back at the
-// trap, so using one is a second bite.
-func mazeFile(r *rand.Rand, name, tok, baseURL string) []string {
-	api := baseURL + "/t/" + tok + "/v1"
+// mazeFile returns fake file content. Credentials in it use api, an address
+// inside the maze, so using one is a second bite.
+func mazeFile(r *rand.Rand, name, api string) []string {
 	next := pick(r, mazeDirs, 2)
 	var lines []string
 	switch {

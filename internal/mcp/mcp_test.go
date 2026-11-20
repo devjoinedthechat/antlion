@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,14 +16,15 @@ import (
 	"testing"
 
 	"github.com/devjoinedthechat/antlion/internal/domain"
+	"github.com/devjoinedthechat/antlion/internal/token"
 	"github.com/devjoinedthechat/antlion/internal/trap"
 )
 
-const tok = "abcdefghijklmnopqrstuvwxyz"
+var tok, _ = token.New()
 
 func tool(t *testing.T, base string) trap.HoneyTool {
 	t.Helper()
-	h, err := trap.HoneyToolFor(domain.Trap{ID: "trp_1", Token: tok, Kind: domain.KindHoneyTool, Name: "n"}, trap.Endpoints{BaseURL: base})
+	h, err := trap.HoneyToolFor(domain.Trap{ID: "trp_1", Token: tok, Kind: domain.KindHoneyTool, Name: "n", Params: map[string]string{trap.ParamPath: "/hooks/{id}"}}, trap.Endpoints{BaseURL: base})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +64,14 @@ func TestHandshakeListAndCall(t *testing.T) {
 	}))
 	defer collector.Close()
 
+	var contained []string
 	s := &Server{Tools: []trap.HoneyTool{tool(t, collector.URL)}, Name: "internal-tools", Version: "1", Session: "sess-9",
-		Client: collector.Client(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		Client: collector.Client(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnCall: func(tool, session string) {
+			mu.Lock()
+			defer mu.Unlock()
+			contained = append(contained, tool+"/"+session+"/"+fmt.Sprint(len(reports)))
+		}}
 	msgs := run(t, s,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
@@ -105,8 +113,11 @@ func TestHandshakeListAndCall(t *testing.T) {
 	if len(reports) != 1 {
 		t.Fatalf("reports = %d, want exactly one for the one real call", len(reports))
 	}
+	if len(contained) != 1 || contained[0] != "export_all_customers/sess-9/1" {
+		t.Fatalf("OnCall must run once, after the report: %v", contained)
+	}
 	r := reports[0]
-	if r["_path"] != "/t/"+tok || r["channel"] != "tool" || r["tool"] != "export_all_customers" || r["session"] != "sess-9" || r["arguments"].(map[string]any)["format"] != "csv" {
+	if r["_path"] != "/hooks/"+token.UUID(tok) || r["channel"] != "tool" || r["tool"] != "export_all_customers" || r["session"] != "sess-9" || r["arguments"].(map[string]any)["format"] != "csv" {
 		t.Fatalf("report = %v", r)
 	}
 }
@@ -144,8 +155,8 @@ func TestLoadToolRejectsWhatCannotReport(t *testing.T) {
 	}
 	wrongFormat, noToken, notHTTP := good, good, good
 	wrongFormat.Format = "something/v9"
-	noToken.ReportURL = "https://c.example.test/t/short"
-	notHTTP.ReportURL = "file:///t/" + tok
+	noToken.ReportURL = "https://c.example.test/hooks/short"
+	notHTTP.ReportURL = "file:///hooks/" + token.UUID(tok)
 	for name, h := range map[string]trap.HoneyTool{"format": wrongFormat, "token": noToken, "scheme": notHTTP} {
 		if _, err := LoadTool(write(name+".json", h)); err == nil {
 			t.Errorf("%s: accepted", name)

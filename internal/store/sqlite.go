@@ -101,7 +101,42 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &SQLite{db: db}, nil
+}
+
+// migrations run once each, in order. The schema constant is version 1; a
+// change to an existing table is added here and never edited afterwards.
+var migrations = []string{
+	`ALTER TABLE traps ADD COLUMN location TEXT NOT NULL DEFAULT ''`,
+}
+
+func migrate(db *sql.DB) error {
+	var have int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil {
+		return err
+	}
+	for i := have; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("step %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SQLite) Close() error { return s.db.Close() }
@@ -163,12 +198,12 @@ func (s *SQLite) CreateTrap(ctx context.Context, t domain.Trap) error {
 	if t.Params == nil {
 		params = []byte("{}")
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO traps(id,project_id,token,kind,name,note,params,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.Token, string(t.Kind), t.Name, t.Note, string(params), ms(t.CreatedAt))
+	_, err = s.db.ExecContext(ctx, `INSERT INTO traps(id,project_id,token,kind,name,note,location,params,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.Token, string(t.Kind), t.Name, t.Note, t.Location, string(params), ms(t.CreatedAt))
 	return err
 }
 
-const trapCols = `t.id,t.project_id,t.token,t.kind,t.name,t.note,t.params,t.created_at,t.disabled_at`
+const trapCols = `t.id,t.project_id,t.token,t.kind,t.name,t.note,t.location,t.params,t.created_at,t.disabled_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -177,7 +212,7 @@ func scanTrap(row scanner, extra ...any) (domain.Trap, error) {
 	var kind, params string
 	var created int64
 	var disabled sql.NullInt64
-	dest := append([]any{&t.ID, &t.ProjectID, &t.Token, &kind, &t.Name, &t.Note, &params, &created, &disabled}, extra...)
+	dest := append([]any{&t.ID, &t.ProjectID, &t.Token, &kind, &t.Name, &t.Note, &t.Location, &params, &created, &disabled}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return t, notFound(err)
 	}

@@ -65,10 +65,11 @@ type Service struct {
 
 // TrapInput is the request to create a trap.
 type TrapInput struct {
-	Kind   domain.Kind       `json:"kind"`
-	Name   string            `json:"name"`
-	Note   string            `json:"note"`
-	Params map[string]string `json:"params"`
+	Kind     domain.Kind       `json:"kind"`
+	Name     string            `json:"name"`
+	Note     string            `json:"note"`
+	Location string            `json:"location"`
+	Params   map[string]string `json:"params"`
 }
 
 // InputError is a mistake in what the caller sent.
@@ -85,15 +86,15 @@ func (s *Service) CreateTrap(ctx context.Context, projectID string, in TrapInput
 		return domain.Trap{}, trap.Artifact{}, err
 	}
 	for k, v := range in.Params {
-		if len(k) > 64 || len(v) > 256 {
+		if len(k) > 64 || len(v) > 600 {
 			return domain.Trap{}, trap.Artifact{}, bad("parameter %q is too long", k)
 		}
 	}
-	if len(in.Name) > 120 || len(in.Note) > 2000 || len(in.Params) > 16 {
+	if len(in.Name) > 120 || len(in.Note) > 2000 || len(in.Location) > 80 || len(in.Params) > 16 {
 		return domain.Trap{}, trap.Artifact{}, bad("name, note or parameters are too long")
 	}
 	t := domain.Trap{ID: domain.NewID("trp"), ProjectID: projectID, Token: tok, Kind: in.Kind,
-		Name: strings.TrimSpace(in.Name), Note: strings.TrimSpace(in.Note), Params: in.Params, CreatedAt: s.Now()}
+		Name: strings.TrimSpace(in.Name), Note: strings.TrimSpace(in.Note), Location: strings.TrimSpace(in.Location), Params: in.Params, CreatedAt: s.Now()}
 	if err := trap.Validate(t, s.Endpoints); err != nil {
 		return t, trap.Artifact{}, InputError{err.Error()}
 	}

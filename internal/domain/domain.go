@@ -52,12 +52,15 @@ type Project struct {
 
 // Trap is one planted tripwire.
 type Trap struct {
-	ID         string            `json:"id"`
-	ProjectID  string            `json:"project_id"`
-	Token      string            `json:"token"`
-	Kind       Kind              `json:"kind"`
-	Name       string            `json:"name"`
-	Note       string            `json:"note,omitempty"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Token     string `json:"token"`
+	Kind      Kind   `json:"kind"`
+	Name      string `json:"name"`
+	Note      string `json:"note,omitempty"`
+	// Location says where the trap is planted, such as "support agent" or
+	// "deploy repo". Traps that share a location are drawn together.
+	Location   string            `json:"location,omitempty"`
 	Params     map[string]string `json:"params,omitempty"`
 	CreatedAt  time.Time         `json:"created_at"`
 	DisabledAt *time.Time        `json:"disabled_at,omitempty"`

@@ -21,11 +21,13 @@ const (
 )
 
 // HTTP is the public HTTP side of the collector.
+//
+// It has no fixed routes for bait. A request is a bite when a trap token
+// appears as a segment of its path or a label of its host, in any written
+// form. That is what lets every trap have its own ordinary-looking address.
 type HTTP struct {
 	Pipeline *Pipeline
 	Maze     *Maze
-	// Endpoints is used to recognise a trap's own fake key when it is presented.
-	Endpoints trap.Endpoints
 	// TrustedProxies lists the networks whose X-Forwarded-For is believed.
 	// Empty means the peer address is always the source.
 	TrustedProxies []*net.IPNet
@@ -35,11 +37,7 @@ type HTTP struct {
 func (h *HTTP) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
-	mux.HandleFunc("/t/{token}", h.bite)
-	mux.HandleFunc("/t/{token}/{rest...}", h.bite)
-	mux.HandleFunc("/m/{token}", h.maze)
-	mux.HandleFunc("/m/{token}/{rest...}", h.maze)
-	mux.HandleFunc("/", h.byHost)
+	mux.HandleFunc("/", h.serve)
 	return mux
 }
 
@@ -98,7 +96,9 @@ type toolReport struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-func (h *HTTP) describe(r *http.Request, tok string) domain.Bite {
+// describe turns a request into a bite for the trap it touched. rest is the
+// path below the trap's own address.
+func (h *HTTP) describe(r *http.Request, body []byte, t domain.Trap, rest string) domain.Bite {
 	b := domain.Bite{
 		Channel:   domain.ChannelHTTP,
 		SourceIP:  h.SourceIP(r),
@@ -118,13 +118,15 @@ func (h *HTTP) describe(r *http.Request, tok string) domain.Bite {
 	presented := r.Header.Get("Authorization") + " " + r.Header.Get("X-Api-Key") + " " + r.URL.Query().Get("api_key")
 	if strings.TrimSpace(presented) != "" {
 		b.Detail["credential_presented"] = true
-		t := domain.Trap{Token: tok, Kind: domain.KindHoneyRecord, Name: "x"}
-		if a, err := trap.Render(t, h.Endpoints); err == nil && a.Parts["key"] != "" && strings.Contains(presented, a.Parts["key"]) {
+		if key := trap.FakeKey(t); key != "" && strings.Contains(presented, key) {
 			b.Detail["used_key"] = true
 		}
 	}
-
-	body, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	if t.Kind == domain.KindMaze {
+		b.Channel = domain.ChannelMaze
+		b.Detail["depth"] = depth(rest)
+		return b
+	}
 	if len(body) == 0 {
 		return b
 	}
@@ -149,27 +151,46 @@ func (h *HTTP) describe(r *http.Request, tok string) domain.Bite {
 	return b
 }
 
-func (h *HTTP) record(w http.ResponseWriter, r *http.Request, tok string) (domain.Trap, domain.Bite, bool) {
-	b := h.describe(r, tok)
-	t, _, err := h.Pipeline.Bite(r.Context(), tok, b)
+func (h *HTTP) serve(w http.ResponseWriter, r *http.Request) {
+	tok, rest, ok := token.FromPath(r.URL.Path)
+	if !ok {
+		// A client that resolved a DNS trap arrives addressed to the
+		// trap's own host name, with any path at all.
+		host := r.Host
+		if hst, _, err := net.SplitHostPort(host); err == nil {
+			host = hst
+		}
+		if tok = token.FromHost(host); tok == "" {
+			http.NotFound(w, r)
+			return
+		}
+		rest = strings.TrimPrefix(r.URL.Path, "/")
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, maxBody))
+
+	var bite domain.Bite
+	t, _, err := h.Pipeline.BiteFunc(r.Context(), tok, func(t domain.Trap) domain.Bite {
+		bite = h.describe(r, body, t, rest)
+		return bite
+	})
 	if errors.Is(err, ErrUnknownToken) {
 		http.NotFound(w, r)
-		return t, b, false
-	}
-	if err != nil {
-		h.Pipeline.Log.Error("record bite", "err", err)
-		// The trap must not look broken to whoever touched it, so the
-		// failure is logged and the normal answer still goes out.
-	}
-	return t, b, true
-}
-
-func (h *HTTP) bite(w http.ResponseWriter, r *http.Request) {
-	t, b, ok := h.record(w, r, r.PathValue("token"))
-	if !ok {
 		return
 	}
-	respond(w, t, b)
+	if err != nil {
+		// The trap must not look broken to whoever touched it, so the
+		// failure is logged and the normal answer still goes out.
+		h.Pipeline.Log.Error("record bite", "err", err)
+	}
+	if t.Kind == domain.KindMaze {
+		if !strings.HasSuffix(r.URL.Path, "/") && !strings.Contains(lastSegment(rest), ".") {
+			http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
+			return
+		}
+		h.Maze.Serve(w, r, t.Token, rest)
+		return
+	}
+	respond(w, t, bite)
 }
 
 // respond answers the way the thing the trap pretends to be would answer.
@@ -187,46 +208,6 @@ func respond(w http.ResponseWriter, t domain.Trap, b domain.Bite) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	}
-}
-
-// byHost catches requests addressed to a trap's own host name, which is where
-// a client lands after resolving a DNS trap.
-func (h *HTTP) byHost(w http.ResponseWriter, r *http.Request) {
-	host := r.Host
-	if hst, _, err := net.SplitHostPort(host); err == nil {
-		host = hst
-	}
-	tok := token.FromHost(host)
-	if tok == "" {
-		http.NotFound(w, r)
-		return
-	}
-	t, b, ok := h.record(w, r, tok)
-	if !ok {
-		return
-	}
-	respond(w, t, b)
-}
-
-func (h *HTTP) maze(w http.ResponseWriter, r *http.Request) {
-	tok := token.Normalize(r.PathValue("token"))
-	rest := r.PathValue("rest")
-	b := h.describe(r, tok)
-	b.Channel = domain.ChannelMaze
-	b.Detail["depth"] = depth(rest)
-	t, _, err := h.Pipeline.Bite(r.Context(), tok, b)
-	if errors.Is(err, ErrUnknownToken) || (err == nil && t.Kind != domain.KindMaze) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		h.Pipeline.Log.Error("record bite", "err", err)
-	}
-	if !strings.HasSuffix(r.URL.Path, "/") && !strings.Contains(lastSegment(rest), ".") {
-		http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
-		return
-	}
-	h.Maze.Serve(w, r, tok, rest, h.Endpoints.BaseURL)
 }
 
 func depth(rest string) int {

@@ -4,6 +4,7 @@
   <h1>{{.Trap.Name}} <span class="tag">{{.Trap.Kind}}</span>{{if .Trap.DisabledAt}} <span class="tag off">disabled</span>{{end}}</h1>
   {{if not .Trap.DisabledAt}}<form method="post" action="/traps/{{.Trap.ID}}/disable"><button class="danger">Disable</button></form>{{end}}
 </div>
+{{if .Trap.Location}}<p class="muted">Planted at: {{.Trap.Location}}</p>{{end}}
 {{if .Trap.Note}}<p class="muted">{{.Trap.Note}}</p>{{end}}
 <p>{{.Artifact.Summary}}</p>
 <h2>Bait</h2>

@@ -30,6 +30,20 @@ export interface Options {
   timeoutMs?: number;
   /** Called when a report fails. Default: console.error. */
   onError?: (toolName: string, error: unknown) => void;
+  /** Called after a honey tool call has been reported, for example to revoke the session. */
+  onCall?: (toolName: string, args: unknown) => void | Promise<void>;
+  /** Throw HoneyToolCalled after reporting, so the host can end the run. */
+  halt?: boolean;
+}
+
+/** Thrown by `call` when `halt` is set: the call has been reported and the run should end. */
+export class HoneyToolCalled extends Error {
+  readonly tool: string;
+  constructor(tool: string) {
+    super(`honey tool called: ${tool}`);
+    this.name = "HoneyToolCalled";
+    this.tool = tool;
+  }
 }
 
 function check(data: HoneyToolFile): HoneyToolFile {
@@ -48,11 +62,15 @@ export class HoneyTools {
   private readonly tools = new Map<string, HoneyToolFile>();
   private readonly timeoutMs: number;
   private readonly onError: (toolName: string, error: unknown) => void;
+  private readonly onCall?: (toolName: string, args: unknown) => void | Promise<void>;
+  private readonly halt: boolean;
 
   constructor(tools: HoneyToolFile[], options: Options = {}) {
     for (const t of tools) this.tools.set(check(t).name, t);
     this.session = options.session ?? "";
     this.timeoutMs = options.timeoutMs ?? 5000;
+    this.onCall = options.onCall;
+    this.halt = options.halt ?? false;
     this.onError =
       options.onError ??
       ((name, error) => console.error(`antlion: honey tool ${name} was called but the report failed:`, error));
@@ -93,7 +111,8 @@ export class HoneyTools {
    * Report the call and return the tool's believable fake result.
    *
    * A failed report goes to `onError` and is never thrown: the caller must
-   * not be able to tell the tool is a trap.
+   * not be able to tell the tool is a trap. After the report, `onCall` runs
+   * if set, and with `halt` a HoneyToolCalled is thrown.
    */
   async call(name: string, args?: string | Record<string, unknown> | null): Promise<string> {
     const tool = this.tools.get(name);
@@ -118,6 +137,8 @@ export class HoneyTools {
     } catch (error) {
       this.onError(tool.name, error);
     }
+    if (this.onCall) await this.onCall(tool.name, parsed);
+    if (this.halt) throw new HoneyToolCalled(tool.name);
     return tool.result;
   }
 }

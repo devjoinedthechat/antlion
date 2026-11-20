@@ -46,7 +46,7 @@ func serve(ctx context.Context, args []string) error {
 	fs.StringVar(&c.manageAddr, "manage", env("ANTLION_MANAGE", "127.0.0.1:8081"), "address of the API and dashboard; keep it off the public internet")
 	fs.StringVar(&c.publicURL, "public-url", env("ANTLION_PUBLIC_URL", "http://localhost:8080"), "URL the collector is reachable at from a planted trap")
 	fs.StringVar(&c.dnsAddr, "dns", env("ANTLION_DNS", ""), "address of the DNS collector, such as :53 (off when empty)")
-	fs.StringVar(&c.dnsZone, "dns-zone", env("ANTLION_DNS_ZONE", ""), "zone delegated to the DNS collector, such as t.example.com")
+	fs.StringVar(&c.dnsZone, "dns-zone", env("ANTLION_DNS_ZONE", ""), "zone delegated to the DNS collector, such as t.example.com; several, comma-separated, are allowed")
 	fs.StringVar(&c.dnsA, "dns-a", env("ANTLION_DNS_A", ""), "IPv4 address returned for trap names, normally this server")
 	fs.StringVar(&c.dnsAAAA, "dns-aaaa", env("ANTLION_DNS_AAAA", ""), "IPv6 address returned for trap names")
 	fs.StringVar(&c.dnsNS, "dns-ns", env("ANTLION_DNS_NS", ""), "name server host given in SOA and NS answers")
@@ -66,8 +66,10 @@ func serve(ctx context.Context, args []string) error {
 	if (c.dnsAddr == "") != (c.dnsZone == "") {
 		return errors.New("--dns and --dns-zone go together: set both or neither")
 	}
-	if c.dnsZone != "" {
-		ep.DNSZone = strings.ToLower(strings.TrimSuffix(c.dnsZone, ".")) + "."
+	for _, z := range strings.Split(c.dnsZone, ",") {
+		if z = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(z), ".")); z != "" {
+			ep.DNSZones = append(ep.DNSZones, z+".")
+		}
 	}
 	if c.dnsA != "" && net.ParseIP(c.dnsA).To4() == nil {
 		return fmt.Errorf("--dns-a %q is not an IPv4 address", c.dnsA)
@@ -107,7 +109,7 @@ func serve(ctx context.Context, args []string) error {
 
 	now := func() time.Time { return time.Now().UTC() }
 	pipe := &collector.Pipeline{Store: st, Log: log, Now: now}
-	col := &collector.HTTP{Pipeline: pipe, Maze: collector.NewMaze(c.mazeDelay, 64), Endpoints: ep, TrustedProxies: proxies}
+	col := &collector.HTTP{Pipeline: pipe, Maze: collector.NewMaze(c.mazeDelay, 64), TrustedProxies: proxies}
 	svc := &api.Service{Store: st, Endpoints: ep, Client: alert.NewClient(c.blockPrivateSinks), Now: now, Log: log}
 	disp := &alert.Dispatcher{Store: st, Client: svc.Client, Log: log, Now: now}
 
@@ -127,13 +129,13 @@ func serve(ctx context.Context, args []string) error {
 	go func() { errc <- listen("management", manageSrv) }()
 	go disp.Run(ctx)
 	if c.dnsAddr != "" {
-		d := &collector.DNS{Pipeline: pipe, Zone: ep.DNSZone, A: net.ParseIP(c.dnsA), AAAA: net.ParseIP(c.dnsAAAA), NS: c.dnsNS}
+		d := &collector.DNS{Pipeline: pipe, Zones: ep.DNSZones, A: net.ParseIP(c.dnsA), AAAA: net.ParseIP(c.dnsAAAA), NS: c.dnsNS}
 		go func() {
 			if err := d.ListenAndServe(ctx, c.dnsAddr); err != nil {
 				errc <- fmt.Errorf("dns: %w", err)
 			}
 		}()
-		log.Info("dns collector listening", "addr", c.dnsAddr, "zone", ep.DNSZone)
+		log.Info("dns collector listening", "addr", c.dnsAddr, "zones", strings.Join(ep.DNSZones, ","))
 	}
 	log.Info("collector listening", "addr", c.collectorAddr, "public_url", ep.BaseURL)
 	log.Info("management listening", "addr", c.manageAddr)

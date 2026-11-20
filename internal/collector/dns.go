@@ -18,8 +18,8 @@ import (
 // web traffic is blocked.
 type DNS struct {
 	Pipeline *Pipeline
-	// Zone is the zone answered for, such as "t.example.com.".
-	Zone string
+	// Zones are the zones answered for, such as "t.example.com.".
+	Zones []string
 	// A and AAAA are the addresses returned for trap names, normally the
 	// collector itself so that a follow-up web request is caught too.
 	A    net.IP
@@ -30,10 +30,17 @@ type DNS struct {
 
 const dnsTTL = 1 // seconds: keep resolvers asking, so repeat lookups show up
 
-func (d *DNS) zone() string { return dns.Fqdn(strings.ToLower(d.Zone)) }
+// zoneOf returns the configured zone that name falls under, or "".
+func (d *DNS) zoneOf(name string) string {
+	for _, z := range d.Zones {
+		if z = dns.Fqdn(strings.ToLower(z)); dns.IsSubDomain(z, name) {
+			return z
+		}
+	}
+	return ""
+}
 
-func (d *DNS) soa() dns.RR {
-	z := d.zone()
+func (d *DNS) soa(z string) dns.RR {
 	ns := d.NS
 	if ns == "" {
 		ns = "ns." + z
@@ -59,8 +66,8 @@ func (d *DNS) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	}
 	q := req.Question[0]
 	name := strings.ToLower(q.Name)
-	z := d.zone()
-	if q.Qclass != dns.ClassINET || !dns.IsSubDomain(z, name) {
+	z := d.zoneOf(name)
+	if q.Qclass != dns.ClassINET || z == "" {
 		m.Authoritative = false
 		m.Rcode = dns.RcodeRefused
 		return
@@ -68,11 +75,11 @@ func (d *DNS) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	if name == z {
 		switch q.Qtype {
 		case dns.TypeSOA:
-			m.Answer = append(m.Answer, d.soa())
+			m.Answer = append(m.Answer, d.soa(z))
 		case dns.TypeNS:
-			m.Answer = append(m.Answer, &dns.NS{Hdr: dns.RR_Header{Name: z, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60}, Ns: d.soa().(*dns.SOA).Ns})
+			m.Answer = append(m.Answer, &dns.NS{Hdr: dns.RR_Header{Name: z, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60}, Ns: d.soa(z).(*dns.SOA).Ns})
 		default:
-			m.Ns = append(m.Ns, d.soa())
+			m.Ns = append(m.Ns, d.soa(z))
 		}
 		return
 	}
@@ -80,7 +87,7 @@ func (d *DNS) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	tok := token.FromHost(strings.TrimSuffix(name, "."+z))
 	if tok == "" {
 		m.Rcode = dns.RcodeNameError
-		m.Ns = append(m.Ns, d.soa())
+		m.Ns = append(m.Ns, d.soa(z))
 		return
 	}
 	b := domain.Bite{
@@ -104,7 +111,7 @@ func (d *DNS) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	defer cancel()
 	if _, _, err := d.Pipeline.Bite(ctx, tok, b); errors.Is(err, ErrUnknownToken) {
 		m.Rcode = dns.RcodeNameError
-		m.Ns = append(m.Ns, d.soa())
+		m.Ns = append(m.Ns, d.soa(z))
 		return
 	} else if err != nil {
 		d.Pipeline.Log.Error("record bite", "err", err)
@@ -119,7 +126,7 @@ func (d *DNS) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		hdr.Rrtype = dns.TypeAAAA
 		m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr, AAAA: d.AAAA})
 	default:
-		m.Ns = append(m.Ns, d.soa())
+		m.Ns = append(m.Ns, d.soa(z))
 	}
 }
 

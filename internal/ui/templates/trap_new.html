@@ -15,6 +15,9 @@
   <label>Name
     <input name="name" required maxlength="120" placeholder="support agent: export tool">
   </label>
+  <label>Planted at, used to group traps on the map
+    <input name="location" maxlength="80" placeholder="support agent">
+  </label>
   <label>Note, shown in alerts
     <textarea name="note" rows="2" maxlength="2000" placeholder="Where it is planted and who to call"></textarea>
   </label>
@@ -29,6 +32,12 @@
   </label>
   <label>Hidden link label
     <input name="label" maxlength="60" placeholder="admin backup">
+  </label>
+  <label>Custom address, if another host name of yours reaches the collector
+    <input name="base" type="url" maxlength="200" placeholder="https://files.yourcompany.com">
+  </label>
+  <label>Custom path, with {id} where the token goes
+    <input name="path" maxlength="120" placeholder="/exports/{id}">
   </label>
   <div class="row"><button>Create trap</button><a href="/">Cancel</a></div>
   <p class="muted">Only the option that matches the kind is used.</p>

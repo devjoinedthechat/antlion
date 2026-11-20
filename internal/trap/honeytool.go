@@ -3,6 +3,9 @@ package trap
 import (
 	"encoding/json"
 	"sort"
+	"strings"
+
+	"github.com/devjoinedthechat/antlion/internal/domain"
 )
 
 // HoneyTool is a tool no legitimate task needs. An agent that calls it has
@@ -72,19 +75,38 @@ func HoneyToolPresets() []string {
 	return names
 }
 
-func honeyTool(name, reportURL string) (HoneyTool, bool) {
-	p, ok := presets[name]
-	if !ok {
-		return HoneyTool{}, false
+// namers rewrite a snake_case preset name in the customer's naming style, so
+// the honey tool does not stand out next to the agent's real tools.
+var namers = map[string]func([]string) string{
+	"snake": func(w []string) string { return strings.Join(w, "_") },
+	"kebab": func(w []string) string { return strings.Join(w, "-") },
+	"dot":   func(w []string) string { return strings.Join(w, ".") },
+	"camel": func(w []string) string {
+		out := w[0]
+		for _, x := range w[1:] {
+			out += strings.ToUpper(x[:1]) + x[1:]
+		}
+		return out
+	},
+}
+
+// honeyTool builds the tool for a validated honey-tool trap. The name and
+// description can be replaced outright, or the preset name restyled.
+func honeyTool(t domain.Trap, reportURL string) HoneyTool {
+	preset := param(t, "preset", DefaultHoneyTool)
+	p := presets[preset]
+	name := t.Params["tool_name"]
+	if name == "" {
+		name = namers[param(t, "naming", "snake")](strings.Split(preset, "_"))
 	}
 	return HoneyTool{
 		Format:      HoneyToolFormat,
 		Name:        name,
-		Description: p.description,
+		Description: param(t, "tool_description", p.description),
 		InputSchema: json.RawMessage(p.schema),
 		Result:      p.result,
 		ReportURL:   reportURL,
-	}, true
+	}
 }
 
 // MCP returns the tool in the shape MCP's tools/list uses.

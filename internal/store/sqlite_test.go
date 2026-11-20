@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -200,5 +201,49 @@ func TestBitesInTheSameMillisecondKeepInsertionOrder(t *testing.T) {
 		if got[i].ID != want[i] {
 			t.Fatalf("position %d: got %s, want %s", i, got[i].ID, want[i])
 		}
+	}
+}
+
+// A database written before a column existed must open, gain the column and
+// keep its rows.
+func TestOpenUpgradesAnOlderDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)`,
+		`CREATE TABLE traps (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), token TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+			name TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', params TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, disabled_at INTEGER)`,
+		`INSERT INTO projects VALUES ('prj_1', 'default', 'h', 1)`,
+		`INSERT INTO traps (id, project_id, token, kind, name, created_at) VALUES ('trp_old', 'prj_1', 'abcdefghijklmnopqrstuvwxyy', 'maze', 'from before', 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	ctx := context.Background()
+	for round := 0; round < 2; round++ { // the second open must be a no-op
+		s, err := OpenSQLite(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", round, err)
+		}
+		old, err := s.TrapByID(ctx, "prj_1", "trp_old")
+		if err != nil || old.Name != "from before" || old.Location != "" {
+			t.Fatalf("old trap after upgrade: %+v %v", old, err)
+		}
+		if round == 0 {
+			fresh := domain.Trap{ID: "trp_new", ProjectID: "prj_1", Token: "bbcdefghijklmnopqrstuvwxyy", Kind: domain.KindMaze, Name: "n", Location: "deploy repo", CreatedAt: old.CreatedAt}
+			if err := s.CreateTrap(ctx, fresh); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.TrapByID(ctx, "prj_1", "trp_new"); err != nil || got.Location != "deploy repo" {
+			t.Fatalf("location did not round-trip: %+v %v", got, err)
+		}
+		s.Close()
 	}
 }

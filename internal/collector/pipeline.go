@@ -111,8 +111,15 @@ func (p *Pipeline) shouldAlert(trapID, source string, now time.Time) bool {
 // it knows about the touch; Bite sets the identifiers, the time and the client
 // label. recorded is false when the rate limit dropped the bite.
 func (p *Pipeline) Bite(ctx context.Context, tok string, b domain.Bite) (trap domain.Trap, recorded bool, err error) {
-	tok = token.Normalize(tok)
-	if !token.Valid(tok) {
+	return p.BiteFunc(ctx, tok, func(domain.Trap) domain.Bite { return b })
+}
+
+// BiteFunc is Bite for a caller that needs to see the trap before it can
+// describe the touch, such as telling a maze page from an ordinary fetch.
+// tok may be in any written form.
+func (p *Pipeline) BiteFunc(ctx context.Context, tok string, describe func(domain.Trap) domain.Bite) (trap domain.Trap, recorded bool, err error) {
+	tok, ok := token.Parse(tok)
+	if !ok {
 		return trap, false, ErrUnknownToken
 	}
 	trap, err = p.Store.TrapByToken(ctx, tok)
@@ -131,6 +138,7 @@ func (p *Pipeline) Bite(ctx context.Context, tok string, b domain.Bite) (trap do
 		return trap, false, nil
 	}
 
+	b := describe(trap)
 	b.ID = domain.NewID("bit")
 	b.TrapID = trap.ID
 	b.ProjectID = trap.ProjectID

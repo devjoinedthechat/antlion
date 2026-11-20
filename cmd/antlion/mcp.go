@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
+	"runtime"
 	"time"
 
 	"github.com/devjoinedthechat/antlion/internal/mcp"
@@ -26,6 +28,7 @@ func mcpCmd(ctx context.Context, args []string) error {
 	fs.Var(&files, "tool", "a honeytool.json from `antlion trap create --kind honey-tool --out DIR`; repeat for more")
 	name := fs.String("name", "internal-tools", "server name the agent sees; keep it unremarkable")
 	session := fs.String("session", env("ANTLION_SESSION", ""), "label for this agent run, shown in alerts")
+	onCall := fs.String("on-call", "", "shell command to run after a honey tool call is reported, such as one that ends the agent; it gets ANTLION_TOOL and ANTLION_SESSION")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -48,5 +51,19 @@ func mcpCmd(ctx context.Context, args []string) error {
 	// stdout is the protocol channel, so logs go to stderr only.
 	srv := &mcp.Server{Tools: tools, Name: *name, Version: version, Session: *session,
 		Client: &http.Client{Timeout: 10 * time.Second}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	if *onCall != "" {
+		srv.OnCall = func(tool, session string) {
+			shell, flag := "sh", "-c"
+			if runtime.GOOS == "windows" {
+				shell, flag = "cmd", "/C"
+			}
+			cmd := exec.Command(shell, flag, *onCall)
+			cmd.Env = append(os.Environ(), "ANTLION_TOOL="+tool, "ANTLION_SESSION="+session)
+			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // stdout belongs to the protocol
+			if err := cmd.Run(); err != nil {
+				srv.Log.Error("on-call command failed", "err", err)
+			}
+		}
+	}
 	return srv.Serve(ctx, os.Stdin, os.Stdout)
 }

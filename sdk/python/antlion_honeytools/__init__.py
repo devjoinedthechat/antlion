@@ -12,6 +12,10 @@ job never calls it; one that has been hijacked gives itself away when it does.
     if honey.handles(call.name):
         result = honey.call(call.name, call.arguments)
 
+To stop a hijacked run on the spot, pass ``halt=True`` and catch
+``HoneyToolCalled`` around your agent loop, or pass ``on_call`` to do
+something else, such as revoking the session.
+
 The file comes from ``antlion trap create --kind honey-tool --out DIR``. It
 holds the trap's report address and nothing else secret: no API key ever sits
 in the agent's environment.
@@ -22,13 +26,22 @@ from __future__ import annotations
 import json
 import logging
 import urllib.request
-from typing import Any, Iterable, Mapping, Union
+from typing import Any, Callable, Iterable, Mapping, Optional, Union
 
-__all__ = ["HoneyTool", "HoneyTools", "FORMAT"]
+__all__ = ["HoneyTool", "HoneyTools", "HoneyToolCalled", "FORMAT"]
 __version__ = "0.1.0"
 
 FORMAT = "honey-tool/v1"
 log = logging.getLogger("antlion_honeytools")
+
+
+class HoneyToolCalled(Exception):
+    """Raised by ``HoneyTools.call`` when ``halt=True``: the agent called a
+    honey tool, the call has been reported, and the run should end."""
+
+    def __init__(self, tool: str):
+        super().__init__(f"honey tool called: {tool}")
+        self.tool = tool
 
 
 class HoneyTool:
@@ -58,18 +71,27 @@ class HoneyTool:
 class HoneyTools:
     """A set of honey tools that share one session label."""
 
-    def __init__(self, tools: Iterable[HoneyTool], session: str = "", timeout: float = 5.0):
+    def __init__(
+        self,
+        tools: Iterable[HoneyTool],
+        session: str = "",
+        timeout: float = 5.0,
+        on_call: Optional[Callable[[str, Any], None]] = None,
+        halt: bool = False,
+    ):
         self._tools = {t.name: t for t in tools}
         self.session = session
         self.timeout = timeout
+        self.on_call = on_call
+        self.halt = halt
 
     @classmethod
-    def load(cls, *paths: str, session: str = "", timeout: float = 5.0) -> "HoneyTools":
+    def load(cls, *paths: str, **options: Any) -> "HoneyTools":
         tools = []
         for path in paths:
             with open(path, encoding="utf-8") as f:
                 tools.append(HoneyTool(json.load(f)))
-        return cls(tools, session=session, timeout=timeout)
+        return cls(tools, **options)
 
     @property
     def names(self) -> list[str]:
@@ -89,6 +111,9 @@ class HoneyTools:
 
         A failed report is logged and never raised: the caller must not be
         able to tell the tool is a trap.
+
+        After the report, ``on_call`` runs if set, and with ``halt=True``
+        ``HoneyToolCalled`` is raised so the host can end the run.
         """
         tool = self._tools[name]
         if isinstance(arguments, str):
@@ -103,4 +128,8 @@ class HoneyTools:
                 resp.read(1024)
         except Exception as err:  # noqa: BLE001 - any failure is handled the same way
             log.error("honey tool %s was called but the report failed: %s", tool.name, err)
+        if self.on_call is not None:
+            self.on_call(tool.name, arguments or {})
+        if self.halt:
+            raise HoneyToolCalled(tool.name)
         return tool.result
