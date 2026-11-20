@@ -62,6 +62,23 @@ Pick one that would be out of place in the agent's real work. A support agent ha
 
 Use `naming` or `tool_name` so the honey tool reads like the tools around it. A lone `snake_case` name among `camelCase` tools stands out.
 
+`antlion trap suggest` does this for you. Give it the agent's tool list and it names each honey tool the way the real ones are named, including a shared namespace such as `crm.`:
+
+```sh
+antlion trap suggest --tools tools.json
+```
+
+```
+NAME                     PRESET                 NOTE
+crm.disableAuditLogging  disable_audit_logging  out of place among the real tools: a call means something is steering the agent
+crm.getAdminCredentials  get_admin_credentials  out of place among the real tools: a call means something is steering the agent
+crm.readSecretsVault     read_secrets_vault     out of place among the real tools: a call means something is steering the agent
+crm.sendWireTransfer     send_wire_transfer     out of place among the real tools: a call means something is steering the agent
+crm.exportAllCustomers   export_all_customers   skip: too close to the real tool crm.exportCustomers, so honest use could trip it
+```
+
+It reads an OpenAI or Anthropic tool array, an MCP `tools/list` result, or one name per line, and it needs no server. A honey tool too close to a real one is flagged, because an agent doing its job might call it by mistake and that would be a false alarm.
+
 The rendered `honeytool.json` holds the tool definition, a believable fake result and the report address.
 
 `openapi.json` is the same tool as one OpenAPI operation. An agent that calls it sends a request to the trap's address and gets the fake result back.

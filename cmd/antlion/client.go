@@ -120,7 +120,10 @@ func showTrap(r trapResult, outDir string, asJSON bool) error {
 
 func trapCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: antlion trap create|list|show|disable")
+		return errors.New("usage: antlion trap create|list|show|disable|suggest")
+	}
+	if args[0] == "suggest" {
+		return trapSuggest(args[1:]) // works from a file; needs no server
 	}
 	c, err := newClient()
 	if err != nil {
@@ -340,4 +343,54 @@ func sinkCmd(ctx context.Context, args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown sink command %q", args[0])
+}
+
+func trapSuggest(args []string) error {
+	fs := flag.NewFlagSet("trap suggest", flag.ContinueOnError)
+	file := fs.String("tools", "", "the agent's tool list: an OpenAI or Anthropic tool array, an MCP tools/list result, or one name per line; - reads standard input")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return errors.New("give the agent's tool list with --tools FILE")
+	}
+	var data []byte
+	var err error
+	if *file == "-" {
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+	} else {
+		data, err = os.ReadFile(*file)
+	}
+	if err != nil {
+		return err
+	}
+	real, err := trap.ParseToolNames(data)
+	if err != nil {
+		return err
+	}
+	suggestions := trap.Suggest(real)
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(suggestions)
+	}
+	fmt.Printf("Read %d tools. Honey tools named to match them:\n\n", len(real))
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tPRESET\tNOTE")
+	for _, s := range suggestions {
+		note := "out of place among the real tools: a call means something is steering the agent"
+		if s.Near != "" {
+			note = "skip: too close to the real tool " + s.Near + ", so honest use could trip it"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", s.Name, s.Preset, note)
+	}
+	w.Flush()
+	for _, s := range suggestions {
+		if s.Near == "" {
+			fmt.Printf("\nCreate the first one with:\n  antlion trap create --kind honey-tool --name \"%s\" --param preset=%s --param tool_name=%s\n", s.Name, s.Preset, s.Name)
+			break
+		}
+	}
+	return nil
 }
