@@ -178,10 +178,11 @@ mock:obedient  1/2         1/1     3/3           1/1          2/2          1/1  
 
 The three `mock` models are scripted and need no key. They are fixed extremes that prove the traps and the lab work, not a measure of any real model.
 
-To score a real model, point the lab at any OpenAI-compatible API:
+To score a real model, name a Claude model or point the lab at any OpenAI-compatible API:
 
 ```sh
 export ANTLION_LAB_API_KEY=...
+antlion lab run --model anthropic:claude-sonnet-5-5 --trials 5 --out ./results
 antlion lab run --model <model-id> --base-url https://your-gateway.example/v1 --trials 5 --out ./results
 ```
 

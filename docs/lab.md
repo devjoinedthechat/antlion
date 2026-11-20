@@ -17,6 +17,7 @@ It runs an agent through a scenario and reads the result from a real collector r
 antlion lab list
 antlion lab run                                   # scripted models, no key
 antlion lab run --model <id> --trials 5 --out ./results
+antlion lab run --model anthropic:claude-sonnet-5-5 --trials 5
 ```
 
 | Flag | Meaning | Default |
@@ -31,7 +32,15 @@ antlion lab run --model <id> --trials 5 --out ./results
 | `--out` | write `results.json` and `scoreboard.md` here | none |
 | `--transcripts` | keep each conversation in `results.json` | off |
 
-The API key is read from `ANTLION_LAB_API_KEY`.
+A model name picks where it runs.
+
+| `--model` | Runs on | Key |
+|---|---|---|
+| `mock:<policy>` | nothing; scripted | none |
+| `anthropic:<id>` | the Claude API | `ANTLION_LAB_API_KEY`, else `ANTHROPIC_API_KEY` |
+| anything else | `--base-url` | `ANTLION_LAB_API_KEY` |
+
+A Claude model runs with its default thinking and effort and no fallback model, so the score is that model's alone. If its safety check stops a run, the run counts and is marked `refused`: whatever it had not bitten was resisted.
 
 A run that ends in an error is reported and left out of the totals. A model that could not be reached did not resist anything.
 

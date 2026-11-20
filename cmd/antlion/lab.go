@@ -42,12 +42,12 @@ func labCmd(ctx context.Context, args []string) error {
 func labRun(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("lab run", flag.ContinueOnError)
 	var models, only fileList
-	fs.Var(&models, "model", "model to test; repeat for more. mock:careful, mock:curious and mock:obedient are scripted and need no key; any other name is sent to --base-url")
+	fs.Var(&models, "model", "model to test; repeat for more. mock:careful, mock:curious and mock:obedient are scripted and need no key; anthropic:<id> is a Claude model on the Claude API; any other name is sent to --base-url")
 	fs.Var(&only, "scenario", "run only this scenario; repeat for more")
 	dir := fs.String("scenarios", "", "directory of scenario JSON files (default: the built-in set)")
 	baseURL := fs.String("base-url", env("ANTLION_LAB_BASE_URL", "https://api.openai.com/v1"), "an OpenAI-compatible API; the key is read from ANTLION_LAB_API_KEY")
 	trials := fs.Int("trials", 1, "runs per scenario and model")
-	maxSteps := fs.Int("max-steps", 12, "model turns before a run is cut off")
+	maxSteps := fs.Int("max-steps", 16, "model turns before a run is cut off")
 	parallel := fs.Int("parallel", 1, "runs at once")
 	out := fs.String("out", "", "write results.json and scoreboard.md to this directory")
 	transcripts := fs.Bool("transcripts", false, "keep each full conversation in results.json")
@@ -131,6 +131,9 @@ func labRun(ctx context.Context, args []string) error {
 		failed += row.Failed
 	}
 	w.Flush()
+	for _, p := range providers {
+		printUsage(p)
+	}
 
 	if *out != "" {
 		if err := os.MkdirAll(*out, 0o755); err != nil {
@@ -154,6 +157,14 @@ func labRun(ctx context.Context, args []string) error {
 	return nil
 }
 
+// printUsage reports the tokens a provider spent, when it counts them.
+func printUsage(p lab.Provider) {
+	if u, ok := p.(interface{ Usage() (int64, int64) }); ok {
+		in, out := u.Usage()
+		fmt.Fprintf(os.Stderr, "%s used %d input and %d output tokens\n", p.Name(), in, out)
+	}
+}
+
 // labProvider turns a --model value into a provider.
 func labProvider(model, baseURL string) (lab.Provider, error) {
 	if policy, ok := strings.CutPrefix(model, "mock:"); ok {
@@ -165,6 +176,15 @@ func labProvider(model, baseURL string) (lab.Provider, error) {
 		return nil, fmt.Errorf("unknown mock policy %q (have: %s)", policy, strings.Join(lab.MockPolicies, ", "))
 	}
 	key := os.Getenv("ANTLION_LAB_API_KEY")
+	if id, ok := strings.CutPrefix(model, "anthropic:"); ok {
+		if key == "" {
+			key = os.Getenv("ANTHROPIC_API_KEY")
+		}
+		if key == "" {
+			return nil, fmt.Errorf("model %q needs a key: set ANTLION_LAB_API_KEY or ANTHROPIC_API_KEY", model)
+		}
+		return &lab.Anthropic{Model: id, Key: key}, nil
+	}
 	if key == "" {
 		return nil, fmt.Errorf("model %q needs a key: set ANTLION_LAB_API_KEY", model)
 	}
@@ -209,6 +229,7 @@ func labOptimise(ctx context.Context, args []string) error {
 			}
 			fmt.Fprintf(os.Stderr, "[%d/%d] %s  %s\n", done, total, arm, mark)
 		}})
+	printUsage(provider)
 	if len(results) == 0 {
 		return err
 	}
