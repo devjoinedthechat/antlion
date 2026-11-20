@@ -62,6 +62,15 @@ func Summary(t domain.Trap, b domain.Bite) string {
 			s += ": " + strings.Join(bits, ", ")
 		}
 		return s
+	case domain.ChannelLeak:
+		s := fmt.Sprintf("Canary %q leaked", t.Name)
+		if where, _ := b.Detail["where"].(string); where != "" {
+			s += " in " + where
+		}
+		if b.Session != "" {
+			s += ", session " + b.Session
+		}
+		return s
 	case domain.ChannelDNS:
 		return fmt.Sprintf("Trap %q was looked up over DNS%s", t.Name, strings.Replace(from, " from ", " through resolver ", 1))
 	case domain.ChannelMaze:
@@ -69,6 +78,13 @@ func Summary(t domain.Trap, b domain.Bite) string {
 	default:
 		if used, _ := b.Detail["used_key"].(bool); used {
 			return fmt.Sprintf("The fake key of trap %q was used%s%s", t.Name, from, client)
+		}
+		if attempt, _ := b.Detail["login_attempt"].(bool); attempt {
+			how := "a sign-in was tried"
+			if used, _ := b.Detail["used_password"].(bool); used {
+				how = "the planted password was used to sign in"
+			}
+			return fmt.Sprintf("On trap %q %s%s%s", t.Name, how, from, client)
 		}
 		return fmt.Sprintf("Trap %q was fetched%s%s", t.Name, from, client)
 	}

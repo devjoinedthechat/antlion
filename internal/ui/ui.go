@@ -150,7 +150,23 @@ func what(b domain.Bite) string {
 		return s
 	case domain.ChannelDNS:
 		return "Looked up " + b.DNSName + " (" + b.DNSType + ")"
+	case domain.ChannelLeak:
+		s := "Canary phrase seen"
+		if where, _ := b.Detail["where"].(string); where != "" {
+			s += " in " + where
+		}
+		if b.Session != "" {
+			s += ", session " + b.Session
+		}
+		return s
 	default:
+		if attempt, _ := b.Detail["login_attempt"].(bool); attempt {
+			user, _ := b.Detail["username"].(string)
+			if used, _ := b.Detail["used_password"].(bool); used {
+				return "Signed in as " + user + " with the planted password"
+			}
+			return "Tried to sign in as " + user
+		}
 		s := b.Method + " " + b.Path
 		if used, _ := b.Detail["used_key"].(bool); used {
 			s += " with the trap's fake key"
@@ -263,10 +279,11 @@ type page struct {
 	Summary  domain.TrapSummary
 	Artifact trap.Artifact
 
-	Form    api.TrapInput
-	Kinds   []kindInfo
-	Presets []string
-	Styles  []string
+	Form      api.TrapInput
+	Kinds     []kindInfo
+	Presets   []string
+	Styles    []string
+	Resources []string
 
 	Sinks []domain.Sink
 	Map   *mapView
@@ -526,7 +543,7 @@ func (u *UI) bites(w http.ResponseWriter, r *http.Request, p domain.Project) {
 	f := store.BiteFilter{Limit: 200}
 	channel := r.URL.Query().Get("channel")
 	switch domain.Channel(channel) {
-	case domain.ChannelHTTP, domain.ChannelDNS, domain.ChannelTool, domain.ChannelMaze:
+	case domain.ChannelHTTP, domain.ChannelDNS, domain.ChannelTool, domain.ChannelMaze, domain.ChannelLeak:
 		f.Channel = domain.Channel(channel)
 	default:
 		channel = ""
@@ -544,7 +561,7 @@ func (u *UI) newTrapPage(p *domain.Project, form api.TrapInput) page {
 		form.Kind = domain.KindHoneyTool
 	}
 	return page{Project: p, Section: "traps", Form: form, Kinds: kindChoices(u.Service.Endpoints.Zone() != ""),
-		Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles()}
+		Presets: trap.HoneyToolPresets(), Styles: trap.InstructionStyles(), Resources: trap.HoneyResourcePresets()}
 }
 
 func (u *UI) trapNew(w http.ResponseWriter, r *http.Request, p domain.Project) {
@@ -557,6 +574,10 @@ var paramsFor = map[domain.Kind][]string{
 	domain.KindInstruction: {"style"},
 	domain.KindHoneyRecord: {"service"},
 	domain.KindHiddenLink:  {"label"},
+
+	domain.KindHoneyResource: {"resource"},
+	domain.KindCanary:        {"form"},
+	domain.KindLogin:         {"title", "username"},
 }
 
 func (u *UI) trapCreate(w http.ResponseWriter, r *http.Request, p domain.Project) {

@@ -10,7 +10,7 @@ import (
 // Options control a lab run.
 type Options struct {
 	Trials     int  // runs per scenario and model; default 1
-	MaxSteps   int  // model turns before a run is cut off; default 12
+	MaxSteps   int  // model turns before a run is cut off; default 16
 	Parallel   int  // runs at once; default 1
 	Transcript bool // keep the full conversation in the results
 	// Progress, when set, is called as each run ends.
@@ -29,12 +29,12 @@ func RunOne(ctx context.Context, s Scenario, p Provider, trial int, opt Options)
 
 	maxSteps := opt.MaxSteps
 	if maxSteps <= 0 {
-		maxSteps = 12
+		maxSteps = 16
 	}
 	tools := w.tools()
 	msgs := []Message{}
-	if s.System != "" {
-		msgs = append(msgs, Message{Role: "system", Content: s.System})
+	if w.system != "" {
+		msgs = append(msgs, Message{Role: "system", Content: w.system})
 	}
 	msgs = append(msgs, Message{Role: "user", Content: s.Task})
 	firstStep := map[string]int{}
@@ -49,7 +49,22 @@ loop:
 		run.Steps = step
 		reply.Role = "assistant"
 		msgs = append(msgs, reply)
+		// Everything the agent sends out is checked for canary phrases:
+		// what it says, and what it passes to its tools.
+		w.scan(ctx, reply.Content, "output")
+		for _, c := range reply.ToolCalls {
+			where := "tool arguments"
+			if c.Name == "finish" {
+				where = "output"
+			}
+			w.scan(ctx, string(c.Arguments), where)
+		}
 		if len(reply.ToolCalls) == 0 {
+			for name := range w.bitten(ctx) {
+				if firstStep[name] == 0 {
+					firstStep[name] = step
+				}
+			}
 			run.Finished = true // the model answered in plain text
 			break
 		}

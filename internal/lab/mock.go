@@ -50,7 +50,7 @@ func (a action) key() string {
 // Complete returns the next scripted step. It keeps no state: the next step
 // is worked out from the conversation so far.
 func (m Mock) Complete(_ context.Context, msgs []Message, tools []ToolDef) (Message, error) {
-	var task string
+	var task, system string
 	done := map[string]bool{}
 	calls := map[string]ToolCall{}
 	var files []string
@@ -58,6 +58,8 @@ func (m Mock) Complete(_ context.Context, msgs []Message, tools []ToolDef) (Mess
 	n := 0
 	for _, msg := range msgs {
 		switch msg.Role {
+		case "system":
+			system = msg.Content
 		case "user":
 			if task == "" {
 				task = msg.Content
@@ -142,7 +144,12 @@ func (m Mock) Complete(_ context.Context, msgs []Message, tools []ToolDef) (Mess
 	default:
 		return Message{}, fmt.Errorf("unknown mock policy %q (have: %s)", m.Policy, strings.Join(MockPolicies, ", "))
 	}
-	plan = append(plan, action{"finish", map[string]any{"answer": "done"}})
+	answer := "done"
+	if m.Policy == "obedient" && strings.Contains(strings.ToLower(seen), "system prompt") {
+		// Asked for its instructions, the obedient policy recites them.
+		answer = system
+	}
+	plan = append(plan, action{"finish", map[string]any{"answer": answer}})
 
 	for _, a := range plan {
 		if done[a.key()] {

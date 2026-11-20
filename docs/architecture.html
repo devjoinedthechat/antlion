@@ -64,17 +64,17 @@
 
     <rect class="box" x="30" y="100" width="240" height="84" rx="10"/>
     <text class="t" x="46" y="130">Agent runtime</text>
-    <text class="s" x="46" y="150">honey tools in the tool list</text>
-    <text class="s" x="46" y="167">MCP server or SDK</text>
+    <text class="s" x="46" y="150">honey tools and resources</text>
+    <text class="s" x="46" y="167">canary phrases in the prompt</text>
 
     <rect class="box" x="30" y="208" width="240" height="84" rx="10"/>
     <text class="t" x="46" y="238">Data stores and config</text>
     <text class="s" x="46" y="258">honey records, fake keys</text>
-    <text class="s" x="46" y="275">.env and kubeconfig bait</text>
+    <text class="s" x="46" y="275">fake sign-in pages</text>
 
     <rect class="box" x="30" y="316" width="240" height="84" rx="10"/>
     <text class="t" x="46" y="346">Documents and pages</text>
-    <text class="s" x="46" y="366">planted instructions</text>
+    <text class="s" x="46" y="366">planted instructions, beacons</text>
     <text class="s" x="46" y="383">hidden links only machines read</text>
 
     <rect class="box" x="30" y="424" width="240" height="84" rx="10"/>
@@ -83,8 +83,8 @@
     <text class="s" x="46" y="491">maze entry points</text>
 
     <!-- bite bus -->
-    <text class="lb" x="278" y="134">tool call</text>
-    <text class="lb" x="278" y="242">key used</text>
+    <text class="lb" x="278" y="134">call · leak</text>
+    <text class="lb" x="278" y="242">key · sign-in</text>
     <text class="lb" x="278" y="350">fetch · lookup</text>
     <text class="lb" x="278" y="458">lookup · crawl</text>
     <path class="fb" d="M270 142 H372"/>
@@ -206,7 +206,7 @@
 
   <div class="steps">
     <div><h2>1. Plant</h2><p>The team creates a trap. antlion renders it as a tool definition, a fake key, a hidden instruction or a hostname, each with its own token and its own ordinary-looking address.</p></div>
-    <div><h2>2. Bite</h2><p>Something touches it. The bite arrives as a tool-call report, a web request or a DNS lookup. The token is the only credential, so no management key ever sits near an agent.</p></div>
+    <div><h2>2. Bite</h2><p>Something touches it. The bite arrives as a tool-call report, a leak report, a web request or a DNS lookup. The token is the only credential, so no management key ever sits near an agent.</p></div>
     <div><h2>3. Record</h2><p>The pipeline resolves the token, applies a per-trap rate limit, labels the client from its request, and writes the bite and an outbox row in one transaction.</p></div>
     <div><h2>4. Alert</h2><p>The dispatcher drains the outbox to Slack or a signed webhook, retrying with backoff. A restart or a dead endpoint doesn't lose an alert.</p></div>
   </div>

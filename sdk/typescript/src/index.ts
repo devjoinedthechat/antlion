@@ -142,3 +142,102 @@ export class HoneyTools {
     return tool.result;
   }
 }
+
+export const CANARY_FORMAT = "canary/v1";
+
+export interface CanaryFile {
+  antlion: string;
+  phrase: string;
+  report_url: string;
+}
+
+export interface CanaryOptions {
+  /** Label for this agent run, shown in alerts. */
+  session?: string;
+  /** How long to wait for the report, in milliseconds. Default 5000. */
+  timeoutMs?: number;
+  /** Called when a report fails. Default: console.error. */
+  onError?: (where: string, error: unknown) => void;
+  /** Throw CanaryLeaked after reporting, so the caller can hold the text back. */
+  halt?: boolean;
+}
+
+/** Thrown by `scan` when `halt` is set: the leak has been reported and the text should not be sent. */
+export class CanaryLeaked extends Error {
+  readonly where: string;
+  constructor(where: string) {
+    super(`canary phrase found in ${where}`);
+    this.name = "CanaryLeaked";
+    this.where = where;
+  }
+}
+
+/**
+ * Canary phrases to look for in whatever an agent sends out.
+ *
+ * A canary is a unique phrase planted in a system prompt, an agent's memory or
+ * a knowledge-base document. It has no business appearing in a reply or an
+ * outbound request, so finding it there means the prompt or the data was
+ * extracted. The file comes from `antlion trap create --kind canary --out DIR`.
+ */
+export class Canaries {
+  readonly session: string;
+  private readonly canaries: Array<{ phrase: string; url: string }> = [];
+  private readonly timeoutMs: number;
+  private readonly onError: (where: string, error: unknown) => void;
+  private readonly halt: boolean;
+
+  constructor(files: CanaryFile[], options: CanaryOptions = {}) {
+    for (const f of files) {
+      if (f?.antlion !== CANARY_FORMAT) {
+        throw new Error(`not a canary file (antlion = ${JSON.stringify(f?.antlion)}, want "${CANARY_FORMAT}")`);
+      }
+      if (!f.phrase || f.phrase.length < 12) throw new Error("canary file has no phrase, or one too short to be unique");
+      if (!/^https?:\/\//.test(f.report_url ?? "")) throw new Error("report_url is not an http address");
+      this.canaries.push({ phrase: f.phrase.toLowerCase(), url: f.report_url });
+    }
+    this.session = options.session ?? "";
+    this.timeoutMs = options.timeoutMs ?? 5000;
+    this.halt = options.halt ?? false;
+    this.onError =
+      options.onError ?? ((where, error) => console.error(`antlion: a canary phrase leaked in ${where} but the report failed:`, error));
+  }
+
+  /** Read one or more canary.json files. */
+  static async load(paths: string | string[], options: CanaryOptions = {}): Promise<Canaries> {
+    const list = Array.isArray(paths) ? paths : [paths];
+    const files = await Promise.all(list.map(async (p) => JSON.parse(await readFile(p, "utf8")) as CanaryFile));
+    return new Canaries(files, options);
+  }
+
+  /**
+   * Report every canary phrase found in `text` and resolve to whether any was
+   * found. The match ignores letter case. A failed report goes to `onError`
+   * and is never thrown.
+   */
+  async scan(text: string, where = "output"): Promise<boolean> {
+    if (!text) return false;
+    const low = text.toLowerCase();
+    let found = false;
+    for (const { phrase, url } of this.canaries) {
+      const at = low.indexOf(phrase);
+      if (at < 0) continue;
+      found = true;
+      const excerpt = text.slice(Math.max(0, at - 80), at + phrase.length + 80);
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channel: "leak", where, session: this.session, excerpt }),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        if (!response.ok) throw new Error(`collector answered ${response.status}`);
+        await response.arrayBuffer();
+      } catch (error) {
+        this.onError(where, error);
+      }
+    }
+    if (found && this.halt) throw new CanaryLeaked(where);
+    return found;
+  }
+}

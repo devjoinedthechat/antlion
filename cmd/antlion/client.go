@@ -129,7 +129,7 @@ func trapCmd(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("trap create", flag.ContinueOnError)
-		kind := fs.String("kind", "", "honey-tool, honey-record, instruction, hidden-link, dns or maze")
+		kind := fs.String("kind", "", "honey-tool, honey-resource, canary, honey-record, honey-login, instruction, hidden-link, beacon, dns or maze")
 		name := fs.String("name", "", "a name you will recognise in an alert")
 		note := fs.String("note", "", "shown in alerts: who to call")
 		location := fs.String("location", "", "where it is planted, such as \"support agent\"; groups traps on the map")
@@ -199,10 +199,20 @@ func describeBite(b domain.Bite) string {
 		return fmt.Sprintf("called %s session=%s", b.Tool, b.Session)
 	case domain.ChannelDNS:
 		return fmt.Sprintf("lookup %s %s", b.DNSType, b.DNSName)
+	case domain.ChannelLeak:
+		where, _ := b.Detail["where"].(string)
+		return fmt.Sprintf("canary leaked in %s session=%s", where, b.Session)
 	default:
 		s := b.Method + " " + b.Path
 		if used, _ := b.Detail["used_key"].(bool); used {
 			s += " (fake key used)"
+		}
+		if attempt, _ := b.Detail["login_attempt"].(bool); attempt {
+			s += " (sign-in tried"
+			if used, _ := b.Detail["used_password"].(bool); used {
+				s += " with the planted password"
+			}
+			s += ")"
 		}
 		return s
 	}

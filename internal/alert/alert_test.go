@@ -55,6 +55,9 @@ func TestSummary(t *testing.T) {
 		`Trap "crm export" was looked up over DNS through resolver 192.0.2.1`:                {Channel: domain.ChannelDNS, SourceIP: "192.0.2.1"},
 		`Trap "crm export" was fetched from 192.0.2.1 (curl)`:                                {Channel: domain.ChannelHTTP, SourceIP: "192.0.2.1", Client: "curl"},
 		`The fake key of trap "crm export" was used from 192.0.2.1`:                          {Channel: domain.ChannelHTTP, SourceIP: "192.0.2.1", Client: "none", Detail: map[string]any{"used_key": true}},
+		`Canary "crm export" leaked in output, session s-9`:                                  {Channel: domain.ChannelLeak, Session: "s-9", Detail: map[string]any{"where": "output"}},
+		`On trap "crm export" the planted password was used to sign in from 192.0.2.1`:       {Channel: domain.ChannelHTTP, SourceIP: "192.0.2.1", Detail: map[string]any{"login_attempt": true, "used_password": true}},
+		`On trap "crm export" a sign-in was tried from 192.0.2.1 (curl)`:                     {Channel: domain.ChannelHTTP, SourceIP: "192.0.2.1", Client: "curl", Detail: map[string]any{"login_attempt": true, "used_password": false}},
 		`Something is crawling maze "crm export" from 192.0.2.1 (python), now at /m/x/keys/`: {Channel: domain.ChannelMaze, SourceIP: "192.0.2.1", Client: "python", Path: "/m/x/keys/"},
 	}
 	for want, b := range cases {

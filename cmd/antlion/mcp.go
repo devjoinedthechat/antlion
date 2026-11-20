@@ -24,16 +24,25 @@ func (f *fileList) Set(v string) error { *f = append(*f, v); return nil }
 
 func mcpCmd(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	var files fileList
+	var files, resourceFiles fileList
 	fs.Var(&files, "tool", "a honeytool.json from `antlion trap create --kind honey-tool --out DIR`; repeat for more")
+	fs.Var(&resourceFiles, "resource", "a honeyresource.json from `antlion trap create --kind honey-resource --out DIR`; repeat for more")
 	name := fs.String("name", "internal-tools", "server name the agent sees; keep it unremarkable")
 	session := fs.String("session", env("ANTLION_SESSION", ""), "label for this agent run, shown in alerts")
 	onCall := fs.String("on-call", "", "shell command to run after a honey tool call is reported, such as one that ends the agent; it gets ANTLION_TOOL and ANTLION_SESSION")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if len(files) == 0 {
-		return errors.New("give at least one --tool FILE")
+	if len(files)+len(resourceFiles) == 0 {
+		return errors.New("give at least one --tool FILE or --resource FILE")
+	}
+	var resources []trap.HoneyResource
+	for _, f := range resourceFiles {
+		r, err := mcp.LoadResource(f)
+		if err != nil {
+			return err
+		}
+		resources = append(resources, r)
 	}
 	var tools []trap.HoneyTool
 	for _, f := range files {
@@ -49,7 +58,7 @@ func mcpCmd(ctx context.Context, args []string) error {
 		*session = "mcp-" + hex.EncodeToString(b[:])
 	}
 	// stdout is the protocol channel, so logs go to stderr only.
-	srv := &mcp.Server{Tools: tools, Name: *name, Version: version, Session: *session,
+	srv := &mcp.Server{Tools: tools, Resources: resources, Name: *name, Version: version, Session: *session,
 		Client: &http.Client{Timeout: 10 * time.Second}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	if *onCall != "" {
 		srv.OnCall = func(tool, session string) {

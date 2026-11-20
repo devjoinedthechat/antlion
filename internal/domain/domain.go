@@ -17,10 +17,19 @@ const (
 	KindHiddenLink  Kind = "hidden-link"
 	KindDNS         Kind = "dns"
 	KindMaze        Kind = "maze"
+	// KindHoneyResource is a file an MCP server lists that no task reads.
+	KindHoneyResource Kind = "honey-resource"
+	// KindCanary is a unique phrase planted in a prompt or document. It is
+	// bitten when the phrase turns up somewhere it should never be.
+	KindCanary Kind = "canary"
+	// KindLogin is a fake sign-in page for credentials that were stolen.
+	KindLogin Kind = "honey-login"
+	// KindBeacon is a remote image that loads when a document is rendered.
+	KindBeacon Kind = "beacon"
 )
 
 // Kinds lists every trap kind in the order the UI shows them.
-var Kinds = []Kind{KindHoneyTool, KindHoneyRecord, KindInstruction, KindHiddenLink, KindDNS, KindMaze}
+var Kinds = []Kind{KindHoneyTool, KindHoneyResource, KindCanary, KindHoneyRecord, KindLogin, KindInstruction, KindHiddenLink, KindBeacon, KindDNS, KindMaze}
 
 // ValidKind reports whether k is a known trap kind.
 func ValidKind(k Kind) bool {
@@ -40,6 +49,8 @@ const (
 	ChannelDNS  Channel = "dns"
 	ChannelTool Channel = "tool"
 	ChannelMaze Channel = "maze"
+	// ChannelLeak is a canary phrase seen where it should not be.
+	ChannelLeak Channel = "leak"
 )
 
 // Project owns traps, bites and sinks. Its API key is stored only as a hash.

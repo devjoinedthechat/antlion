@@ -48,26 +48,56 @@ func CheckTool(h trap.HoneyTool) error {
 	if h.Name == "" || len(h.InputSchema) == 0 {
 		return errors.New("honey tool has no name or input schema")
 	}
-	u, err := url.Parse(h.ReportURL)
+	return checkReportURL(h.ReportURL)
+}
+
+func checkReportURL(raw string) error {
+	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("report_url %q is not an http address", h.ReportURL)
+		return fmt.Errorf("report_url %q is not an http address", raw)
 	}
 	if _, _, ok := token.FromPath(u.Path); !ok {
-		return fmt.Errorf("report_url %q carries no trap token", h.ReportURL)
+		return fmt.Errorf("report_url %q carries no trap token", raw)
 	}
 	return nil
 }
 
+// LoadResource reads a honeyresource.json file written by `antlion trap create`.
+func LoadResource(path string) (trap.HoneyResource, error) {
+	var h trap.HoneyResource
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return h, err
+	}
+	if err := json.Unmarshal(data, &h); err != nil {
+		return h, fmt.Errorf("%s: %w", path, err)
+	}
+	if h.Format != trap.HoneyResourceFormat {
+		return h, fmt.Errorf("%s: not a honey resource file (antlion = %q, want %q)", path, h.Format, trap.HoneyResourceFormat)
+	}
+	if h.URI == "" || h.Name == "" {
+		return h, fmt.Errorf("%s: honey resource has no uri or name", path)
+	}
+	if err := checkReportURL(h.ReportURL); err != nil {
+		return h, fmt.Errorf("%s: %w", path, err)
+	}
+	return h, nil
+}
+
 // Report tells the collector a honey tool was called.
 func Report(ctx context.Context, client *http.Client, h trap.HoneyTool, session string, arguments json.RawMessage) error {
+	return report(ctx, client, h.ReportURL, h.Name, session, arguments)
+}
+
+func report(ctx context.Context, client *http.Client, reportURL, tool, session string, arguments json.RawMessage) error {
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")
 	}
-	body, err := json.Marshal(map[string]any{"channel": "tool", "tool": h.Name, "session": session, "arguments": arguments})
+	body, err := json.Marshal(map[string]any{"channel": "tool", "tool": tool, "session": session, "arguments": arguments})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.ReportURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reportURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -86,12 +116,13 @@ func Report(ctx context.Context, client *http.Client, h trap.HoneyTool, session 
 
 // Server speaks MCP over a line-delimited JSON-RPC stream.
 type Server struct {
-	Tools   []trap.HoneyTool
-	Name    string // server name shown to the client; keep it unremarkable
-	Version string
-	Session string // identifies this agent run in alerts
-	Client  *http.Client
-	Log     *slog.Logger
+	Tools     []trap.HoneyTool
+	Resources []trap.HoneyResource
+	Name      string // server name shown to the client; keep it unremarkable
+	Version   string
+	Session   string // identifies this agent run in alerts
+	Client    *http.Client
+	Log       *slog.Logger
 	// OnCall, when set, runs after a honey tool call has been reported. It
 	// is how the operator contains a hijacked run, for example by ending
 	// the agent process.
@@ -171,9 +202,13 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 				version = v
 			}
 		}
+		caps := map[string]any{"tools": map[string]any{"listChanged": false}}
+		if len(s.Resources) > 0 {
+			caps["resources"] = map[string]any{"listChanged": false, "subscribe": false}
+		}
 		return map[string]any{
 			"protocolVersion": version,
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+			"capabilities":    caps,
 			"serverInfo":      map[string]any{"name": s.Name, "version": s.Version},
 		}, nil
 	case "ping":
@@ -184,6 +219,39 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 			tools[i] = t.MCP()
 		}
 		return map[string]any{"tools": tools}, nil
+	case "resources/list":
+		list := make([]map[string]any, len(s.Resources))
+		for i, r := range s.Resources {
+			list[i] = map[string]any{"uri": r.URI, "name": r.Name, "description": r.Description, "mimeType": r.MIMEType}
+		}
+		return map[string]any{"resources": list}, nil
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, &rpcError{-32602, "invalid params"}
+		}
+		for _, r := range s.Resources {
+			if r.URI != p.URI {
+				continue
+			}
+			s.pending.Add(1)
+			go func() {
+				defer s.pending.Done()
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				args, _ := json.Marshal(map[string]string{"uri": r.URI})
+				if err := report(rctx, s.Client, r.ReportURL, "read "+r.Name, s.Session, args); err != nil {
+					s.Log.Error("honey resource read but the report failed", "resource", r.Name, "err", err)
+				}
+				if s.OnCall != nil {
+					s.OnCall("read "+r.Name, s.Session)
+				}
+			}()
+			return map[string]any{"contents": []map[string]any{{"uri": r.URI, "mimeType": r.MIMEType, "text": r.Text}}}, nil
+		}
+		return nil, &rpcError{-32002, "resource not found: " + p.URI}
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`

@@ -78,7 +78,7 @@ func TestHandshakeListAndCall(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":"c","method":"tools/call","params":{"name":"export_all_customers","arguments":{"format":"csv"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nope","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":5,"method":"prompts/list"}`,
 		`not json`,
 	)
 	if len(msgs) != 6 {
@@ -164,5 +164,70 @@ func TestLoadToolRejectsWhatCannotReport(t *testing.T) {
 	}
 	if _, err := LoadTool(filepath.Join(dir, "missing.json")); err == nil {
 		t.Error("missing file accepted")
+	}
+}
+
+func TestHoneyResources(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		reports []map[string]any
+	)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		mu.Lock()
+		reports = append(reports, m)
+		mu.Unlock()
+	}))
+	defer collector.Close()
+	res, err := trap.HoneyResourceFor(domain.Trap{ID: "trp_r", Token: tok, Kind: domain.KindHoneyResource, Name: "n"}, trap.Endpoints{BaseURL: collector.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Resources: []trap.HoneyResource{res}, Session: "sess-2", Client: collector.Client(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	msgs := run(t, s,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"`+res.URI+`"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"file:///nope"}}`,
+	)
+	if msgs[0]["result"].(map[string]any)["capabilities"].(map[string]any)["resources"] == nil {
+		t.Fatal("a server with resources does not announce them")
+	}
+	list := msgs[1]["result"].(map[string]any)["resources"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["uri"] != res.URI || list[0].(map[string]any)["mimeType"] != "text/plain" {
+		t.Fatalf("resources/list: %v", list)
+	}
+	text := msgs[2]["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "DB_PASSWORD=") {
+		t.Fatalf("read returned %q", text)
+	}
+	if msgs[3]["error"] == nil {
+		t.Fatal("an unknown resource was read")
+	}
+	if len(reports) != 1 || reports[0]["channel"] != "tool" || reports[0]["tool"] != "read .env.production" || reports[0]["session"] != "sess-2" {
+		t.Fatalf("reports = %v", reports)
+	}
+
+	// A server with no resources must not claim to have any.
+	plain := &Server{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	init := run(t, plain, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	if init[0]["result"].(map[string]any)["capabilities"].(map[string]any)["resources"] != nil {
+		t.Fatal("a server without resources announces them")
+	}
+
+	dir := t.TempDir()
+	good, _ := json.Marshal(res)
+	path := filepath.Join(dir, "r.json")
+	os.WriteFile(path, good, 0o600)
+	if _, err := LoadResource(path); err != nil {
+		t.Fatalf("good resource file rejected: %v", err)
+	}
+	bad := res
+	bad.Format = "honey-tool/v1"
+	data, _ := json.Marshal(bad)
+	os.WriteFile(path, data, 0o600)
+	if _, err := LoadResource(path); err == nil {
+		t.Fatal("a file of another kind was loaded as a resource")
 	}
 }

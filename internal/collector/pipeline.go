@@ -143,14 +143,14 @@ func (p *Pipeline) BiteFunc(ctx context.Context, tok string, describe func(domai
 	b.TrapID = trap.ID
 	b.ProjectID = trap.ProjectID
 	b.At = now
-	if b.Client == "" && b.Channel != domain.ChannelDNS && b.Channel != domain.ChannelTool {
+	if b.Client == "" && b.Channel != domain.ChannelDNS && b.Channel != domain.ChannelTool && b.Channel != domain.ChannelLeak {
 		b.Client = Fingerprint(b.UserAgent)
 	}
 
 	var alerts []domain.Alert
 	source := b.SourceIP
-	if b.Channel == domain.ChannelTool {
-		source = "tool:" + b.Session
+	if b.Channel == domain.ChannelTool || b.Channel == domain.ChannelLeak {
+		source = string(b.Channel) + ":" + b.Session
 	}
 	if p.shouldAlert(trap.ID, source, now) {
 		sinks, err := p.Store.ListSinks(ctx, trap.ProjectID)

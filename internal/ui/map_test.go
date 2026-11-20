@@ -273,7 +273,7 @@ func TestMapPage(t *testing.T) {
 			Channel: domain.ChannelHTTP, SourceIP: "203.0.113.7", Client: "curl"}, nil)
 	}
 	code, body := s.get("/map")
-	for _, want := range []string{"deploy repo", "ledger &lt;key&gt;", "old backups", "203.0.113.7", "2 traps planted, 2 touched", `stroke="#62c4b3"`, `class="route"`, `class="hot"`, "→", `aria-current="page"`, `href="/map?route=1"`} {
+	for _, want := range []string{"deploy repo", "ledger &lt;key&gt;", "old backups", "203.0.113.7", "2 traps planted, 2 touched", `stroke="#62c4b3"`, `class="route"`, `class="hot"`, ">Agent<", "→", `aria-current="page"`, `href="/map?route=1"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("map page (%d) lacks %q", code, want)
 		}

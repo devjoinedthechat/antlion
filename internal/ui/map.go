@@ -43,9 +43,9 @@ var lanes = []struct {
 	title string
 	kinds []domain.Kind
 }{
-	{"Agent tools", []domain.Kind{domain.KindHoneyTool}},
-	{"Config and data", []domain.Kind{domain.KindHoneyRecord}},
-	{"Documents and pages", []domain.Kind{domain.KindInstruction, domain.KindHiddenLink}},
+	{"Agent", []domain.Kind{domain.KindHoneyTool, domain.KindHoneyResource, domain.KindCanary}},
+	{"Config and data", []domain.Kind{domain.KindHoneyRecord, domain.KindLogin}},
+	{"Documents and pages", []domain.Kind{domain.KindInstruction, domain.KindHiddenLink, domain.KindBeacon}},
 	{"Network", []domain.Kind{domain.KindDNS, domain.KindMaze}},
 }
 
@@ -166,7 +166,7 @@ func placeOf(t domain.TrapSummary) string {
 // visitorKey says which bites belong to one visitor. A tool call has no
 // network address of its own, so its agent session stands in.
 func visitorKey(b domain.Bite) (key, label string) {
-	if b.Channel == domain.ChannelTool {
+	if b.Channel == domain.ChannelTool || b.Channel == domain.ChannelLeak {
 		if b.Session == "" {
 			return "", ""
 		}

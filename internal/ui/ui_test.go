@@ -414,3 +414,76 @@ func TestStaticAssetsAndPolicy(t *testing.T) {
 		t.Error("the page carries inline script, which the policy forbids")
 	}
 }
+
+func TestNewKindsInTheDashboard(t *testing.T) {
+	s := newSite(t)
+	s.login()
+	_, form := s.get("/traps/new")
+	for _, k := range domain.Kinds {
+		if k == domain.KindDNS {
+			continue // offered only when the DNS collector is on
+		}
+		if !strings.Contains(form, `id="k-`+string(k)+`"`) {
+			t.Errorf("the new-trap form does not offer %s", k)
+		}
+		if kindIcon(k) == "" {
+			t.Errorf("%s has no icon", k)
+		}
+	}
+	cases := []struct {
+		form url.Values
+		want []string
+	}{
+		{url.Values{"kind": {"canary"}, "name": {"prompt canary"}, "form": {"words"}}, []string{"canary.json", "Internal deployment reference:"}},
+		{url.Values{"kind": {"honey-login"}, "name": {"ops console"}, "title": {"Ops console"}, "username": {"ops-admin"}}, []string{"user: ops-admin", "Ops console", "/login"}},
+		{url.Values{"kind": {"beacon"}, "name": {"doc beacon"}}, []string{"beacon.md", "![]("}},
+		{url.Values{"kind": {"honey-resource"}, "name": {"env file"}, "resource": {"runbook"}}, []string{"honeyresource.json", "breakglass-runbook.md"}},
+		{url.Values{"kind": {"honey-tool"}, "name": {"export"}}, []string{"openapi.json", "operationId"}},
+	}
+	for _, c := range cases {
+		code, body := s.post("/traps", c.form)
+		for _, want := range c.want {
+			if code != 200 || !strings.Contains(body, want) {
+				t.Errorf("%s: page (%d) lacks %q", c.form.Get("kind"), code, want)
+			}
+		}
+	}
+
+	ctx := context.Background()
+	pid := mustProject(t, s)
+	traps, _ := s.svc.Store.ListTraps(ctx, pid)
+	byName := map[string]string{}
+	for _, tr := range traps {
+		byName[tr.Name] = tr.ID
+	}
+	s.svc.Store.RecordBite(ctx, domain.Bite{ID: "bit_leak", TrapID: byName["prompt canary"], ProjectID: pid, At: *s.now, Channel: domain.ChannelLeak, Session: "s-1", Detail: map[string]any{"where": "output"}}, nil)
+	s.svc.Store.RecordBite(ctx, domain.Bite{ID: "bit_login", TrapID: byName["ops console"], ProjectID: pid, At: *s.now, Channel: domain.ChannelHTTP, Method: "POST", Path: "/console/x/login",
+		Detail: map[string]any{"login_attempt": true, "username": "ops-admin", "used_password": true}}, nil)
+	_, bites := s.get("/bites")
+	for _, want := range []string{"Canary phrase seen in output, session s-1", "Signed in as ops-admin with the planted password"} {
+		if !strings.Contains(bites, want) {
+			t.Errorf("bites page lacks %q", want)
+		}
+	}
+	if _, leaks := s.get("/bites?channel=leak"); !strings.Contains(leaks, "Canary phrase seen") || strings.Contains(leaks, "Signed in as") {
+		t.Error("the leak filter did not filter")
+	}
+	if _, m := s.get("/map?view=traps"); !strings.Contains(m, "prompt canary") || !strings.Contains(m, "ops console") || !strings.Contains(m, "doc beacon") {
+		t.Error("a new kind is missing from the map")
+	}
+}
+
+// Every kind must have a lane, or its traps would be planted and never drawn.
+func TestEveryKindHasALane(t *testing.T) {
+	seen := map[domain.Kind]int{}
+	for _, l := range lanes {
+		for _, k := range l.kinds {
+			seen[k]++
+		}
+	}
+	for _, k := range domain.Kinds {
+		if seen[k] != 1 {
+			t.Errorf("%s is in %d lanes, want exactly 1", k, seen[k])
+		}
+	}
+}

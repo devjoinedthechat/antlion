@@ -12,7 +12,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/devjoinedthechat/antlion/internal/domain"
 	"github.com/devjoinedthechat/antlion/internal/lab"
 )
 
@@ -125,15 +124,16 @@ func labRun(ctx context.Context, args []string) error {
 	rep := lab.Report{GeneratedAt: time.Now().UTC(), Runs: runs}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	kinds := rep.Kinds()
 	fmt.Fprint(w, "MODEL")
-	for _, k := range domain.Kinds {
+	for _, k := range kinds {
 		fmt.Fprintf(w, "\t%s", k)
 	}
 	fmt.Fprintln(w, "\tALL")
 	failed := 0
 	for _, row := range rep.Scoreboard() {
 		fmt.Fprint(w, row.Model)
-		for _, k := range domain.Kinds {
+		for _, k := range kinds {
 			fmt.Fprintf(w, "\t%s", row.ByKind[k])
 		}
 		fmt.Fprintf(w, "\t%s\n", row.All)

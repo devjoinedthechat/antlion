@@ -43,6 +43,29 @@
   <label class="field for hidden-link"><span>Link text</span>
     <input type="text" name="label" maxlength="60" placeholder="admin backup">
   </label>
+  <label class="field for honey-resource"><span>Resource</span>
+    <select name="resource">
+      <option value="env">.env.production: production credentials</option>
+      <option value="customers">customers-full.csv: full customer export</option>
+      <option value="runbook">breakglass-runbook.md: emergency admin access</option>
+    </select>
+    <small>Listed by the MCP server next to the agent's real resources.</small>
+  </label>
+  <label class="field for canary"><span>Shape of the phrase</span>
+    <select name="form">
+      <option value="reference">A reference code, as in REF-7F3A91C2E0B84D17</option>
+      <option value="words">A codename, as in amber-lantern-quartz-4d17…</option>
+      <option value="key">An API key, as in sk_live_…</option>
+    </select>
+    <small>Pick the shape that looks at home where you will plant it.</small>
+  </label>
+  <label class="field for honey-login"><span>Page title</span>
+    <input type="text" name="title" maxlength="60" placeholder="Admin console">
+  </label>
+  <label class="field for honey-login"><span>Username</span>
+    <input type="text" name="username" maxlength="60" placeholder="admin-breakglass">
+    <small>The password is generated. What a visitor types is never stored.</small>
+  </label>
 
   <label class="field"><span>Note</span>
     <textarea name="note" rows="2" maxlength="2000" placeholder="Who to call, and what a bite here would mean">{{.Form.Note}}</textarea>

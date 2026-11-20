@@ -33,17 +33,17 @@ text { fill: #efe9dc; font-family: ui-sans-serif, system-ui, -apple-system, "Seg
 
     <rect class="box" x="30" y="100" width="240" height="84" rx="10"/>
     <text class="t" x="46" y="130">Agent runtime</text>
-    <text class="s" x="46" y="150">honey tools in the tool list</text>
-    <text class="s" x="46" y="167">MCP server or SDK</text>
+    <text class="s" x="46" y="150">honey tools and resources</text>
+    <text class="s" x="46" y="167">canary phrases in the prompt</text>
 
     <rect class="box" x="30" y="208" width="240" height="84" rx="10"/>
     <text class="t" x="46" y="238">Data stores and config</text>
     <text class="s" x="46" y="258">honey records, fake keys</text>
-    <text class="s" x="46" y="275">.env and kubeconfig bait</text>
+    <text class="s" x="46" y="275">fake sign-in pages</text>
 
     <rect class="box" x="30" y="316" width="240" height="84" rx="10"/>
     <text class="t" x="46" y="346">Documents and pages</text>
-    <text class="s" x="46" y="366">planted instructions</text>
+    <text class="s" x="46" y="366">planted instructions, beacons</text>
     <text class="s" x="46" y="383">hidden links only machines read</text>
 
     <rect class="box" x="30" y="424" width="240" height="84" rx="10"/>
@@ -52,8 +52,8 @@ text { fill: #efe9dc; font-family: ui-sans-serif, system-ui, -apple-system, "Seg
     <text class="s" x="46" y="491">maze entry points</text>
 
     <!-- bite bus -->
-    <text class="lb" x="278" y="134">tool call</text>
-    <text class="lb" x="278" y="242">key used</text>
+    <text class="lb" x="278" y="134">call · leak</text>
+    <text class="lb" x="278" y="242">key · sign-in</text>
     <text class="lb" x="278" y="350">fetch · lookup</text>
     <text class="lb" x="278" y="458">lookup · crawl</text>
     <path class="fb" d="M270 142 H372"/>

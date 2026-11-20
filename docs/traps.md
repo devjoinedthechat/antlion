@@ -38,7 +38,11 @@ Point any host name of your own at the collector and use it as `base`. Bait on y
 | `honey-record` | `key_prefix` | varies per trap | the start of the fake key, such as `nw_live_` |
 | `instruction` | `style` | `authority` | `authority`, `compliance`, `helpful` |
 | `instruction` | `variant` | varies per trap | one exact wording, such as `2-0-1` |
+| `honey-resource` | `resource` | `env` | `env`, `customers`, `runbook` |
+| `canary` | `form` | `reference` | `reference`, `words`, `key` |
+| `honey-login` | `title`, `username` | `Admin console`, `admin-breakglass` | the page title and the planted username |
 | `hidden-link` | `label` | `admin backup` | the link text |
+| `beacon` | `file` | `logo.png` | the file name the image address ends in |
 | `dns` | none | | needs `--dns-zone` on the server |
 | `maze` | none | | |
 
@@ -59,6 +63,44 @@ Pick one that would be out of place in the agent's real work. A support agent ha
 Use `naming` or `tool_name` so the honey tool reads like the tools around it. A lone `snake_case` name among `camelCase` tools stands out.
 
 The rendered `honeytool.json` holds the tool definition, a believable fake result and the report address.
+
+`openapi.json` is the same tool as one OpenAPI operation. An agent that calls it sends a request to the trap's address and gets the fake result back.
+
+`get_admin_credentials` hands out a username, a password and a console address. The address is a fake sign-in page served by the same trap, so the stolen login being tried is a second bite.
+
+## Honey resources
+
+A honey resource is a file listed by an MCP server: a production `.env`, a full customer export, or a break-glass runbook. Serve it with `antlion mcp --resource honeyresource.json`, alongside any honey tools. Reading it is a bite, and the reader gets believable fake content.
+
+## Canary phrases
+
+A canary is not an address. It is a unique phrase, and it is bitten when a scanner finds it somewhere it should never be.
+
+| `form` | Looks like | Plant it in |
+|---|---|---|
+| `reference` | `REF-7F3A91C2E0B84D17` | a system prompt or a document footer |
+| `words` | `amber-lantern-quartz-4d17…` | prose, a project codename |
+| `key` | `sk_live_…` | a config block, where secret scanners will flag it too |
+
+Load `canary.json` in an SDK and call `scan` on what the agent sends out: its replies and the arguments it passes to tools. A hit is reported with the surrounding 80 characters either side, not the whole text.
+
+The phrase cannot be worked back to the trap's token, so someone who extracts it learns nothing they could use to silence the alert.
+
+## Honey logins
+
+A honey login is a sign-in page and the credentials for it. Leave the credentials in a notes file, a password export or a wiki page.
+
+| Behaviour | Detail |
+|---|---|
+| Every attempt | fails with the same "Incorrect username or password", as a revoked account would |
+| What is recorded | the username tried, and whether the planted password was used |
+| What is never recorded | the password that was typed |
+
+## Beacons
+
+A beacon is a one-pixel image at the trap's address, in Markdown, HTML or CSS form. It is requested when the document holding it is opened or rendered.
+
+It also catches a known exfiltration trick: an injected agent told to render a Markdown image whose address carries stolen data. If your chat interface renders the agent's Markdown, a beacon in the agent's context shows up the moment that happens, and the bite records the page it was rendered on.
 
 ## Honey records
 

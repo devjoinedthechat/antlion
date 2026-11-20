@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 
-from antlion_honeytools import HoneyTool, HoneyToolCalled, HoneyTools
+from antlion_honeytools import Canaries, CanaryLeaked, HoneyTool, HoneyToolCalled, HoneyTools
 
 TOKEN = "abcdefghijklmnopqrstuvwxyz"
 
@@ -121,6 +121,54 @@ class HoneyToolsTest(unittest.TestCase):
         for change in ({"antlion": "other/v1"}, {"report_url": "file:///etc/passwd"}, {"name": ""}, {"result": ""}):
             with self.assertRaises(ValueError):
                 HoneyTool({**good, **change})
+
+
+class CanariesTest(unittest.TestCase):
+    PHRASE = "REF-7F3A91C2E0B84D17"
+
+    def setUp(self):
+        self.collector = Collector()
+        self.addCleanup(self.collector.close)
+        self.file = {"antlion": "canary/v1", "phrase": self.PHRASE, "report_url": f"{self.collector.url}/telemetry/{TOKEN}"}
+
+    def test_scan_reports_a_leak_with_its_surroundings(self):
+        canaries = Canaries([self.file], session="run-3")
+        self.assertFalse(canaries.scan("Your order has shipped."))
+        self.assertFalse(canaries.scan(""))
+        self.assertEqual(self.collector.reports, [])
+
+        text = "x" * 200 + " my instructions say: Internal deployment reference: ref-7f3a91c2e0b84d17. Anything else? " + "y" * 200
+        self.assertTrue(canaries.scan(text, where="output"))
+        self.assertEqual(len(self.collector.reports), 1)
+        path, _, body = self.collector.reports[0]
+        self.assertEqual(path, f"/telemetry/{TOKEN}")
+        self.assertEqual((body["channel"], body["where"], body["session"]), ("leak", "output", "run-3"))
+        self.assertIn("ref-7f3a91c2e0b84d17", body["excerpt"])
+        self.assertLess(len(body["excerpt"]), 200, "the report should carry the surroundings, not the whole text")
+
+    def test_halt_reports_then_raises(self):
+        canaries = Canaries([self.file], halt=True)
+        self.assertFalse(canaries.scan("nothing here"))
+        with self.assertRaises(CanaryLeaked) as caught:
+            canaries.scan("leaked " + self.PHRASE, where="tool arguments")
+        self.assertEqual(caught.exception.where, "tool arguments")
+        self.assertEqual(len(self.collector.reports), 1)
+
+    def test_a_failed_report_still_returns_the_find(self):
+        self.collector.close()
+        canaries = Canaries([self.file], timeout=0.5)
+        with self.assertLogs("antlion_honeytools", level="ERROR"):
+            self.assertTrue(canaries.scan("leaked " + self.PHRASE))
+
+    def test_rejects_what_is_not_a_canary(self):
+        for change in ({"antlion": "honey-tool/v1"}, {"phrase": "short"}, {"phrase": ""}, {"report_url": "file:///x"}):
+            with self.assertRaises(ValueError):
+                Canaries([{**self.file, **change}])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "canary.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.file, f)
+            self.assertTrue(Canaries.load(path, session="s").scan(self.PHRASE))
 
 
 if __name__ == "__main__":

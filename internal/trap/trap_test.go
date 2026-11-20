@@ -24,9 +24,12 @@ func mk(t *testing.T, kind domain.Kind, params map[string]string) domain.Trap {
 	return domain.Trap{ID: "trp_1", Token: newToken(t), Kind: kind, Name: "n", Params: params}
 }
 
-// carries reports whether text holds the trap's token in a form the
-// collector recognises.
+// carries reports whether text holds something that leads back to the trap:
+// its token in a form the collector recognises, or its canary phrase.
 func carries(text string, tr domain.Trap) bool {
+	if c, err := CanaryFor(tr, ep); err == nil && strings.Contains(text, c.Phrase) {
+		return true
+	}
 	return strings.Contains(text, token.UUID(tr.Token)) || strings.Contains(text, tr.Token)
 }
 
@@ -236,5 +239,129 @@ func TestValidate(t *testing.T) {
 	}
 	if err := Validate(mk(t, domain.KindHoneyRecord, map[string]string{"key_prefix": ""}), ep); err != nil {
 		t.Errorf("an empty key prefix is a valid choice: %v", err)
+	}
+}
+
+func TestCanary(t *testing.T) {
+	seen := map[string]bool{}
+	for _, form := range CanaryForms() {
+		for i := 0; i < 50; i++ {
+			tr := mk(t, domain.KindCanary, map[string]string{"form": form})
+			c, err := CanaryFor(tr, ep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, _ := CanaryFor(tr, ep)
+			if c.Phrase != again.Phrase || len(c.Phrase) < 16 || seen[c.Phrase] {
+				t.Fatalf("%s: phrase %q is unstable, too short to be unique, or repeated", form, c.Phrase)
+			}
+			seen[c.Phrase] = true
+			if strings.Contains(c.Phrase, tr.Token) || strings.Contains(c.Phrase, token.UUID(tr.Token)) || strings.Contains(c.Phrase, token.Hex(tr.Token)) {
+				t.Fatalf("%s: the phrase gives away the trap token, which is what reports a leak", form)
+			}
+			if got, _, ok := token.FromPath(strings.TrimPrefix(c.ReportURL, ep.BaseURL)); !ok || got != tr.Token {
+				t.Fatalf("%s: report address %q does not lead to the trap", form, c.ReportURL)
+			}
+		}
+	}
+	a := mustRender(t, mk(t, domain.KindCanary, nil))
+	var file Canary
+	if err := json.Unmarshal([]byte(a.Files[0].Content), &file); err != nil || file.Format != CanaryFormat || file.Phrase != a.Parts["phrase"] {
+		t.Fatalf("canary.json = %+v (%v)", file, err)
+	}
+	if err := Validate(mk(t, domain.KindCanary, map[string]string{"form": "nope"}), ep); err == nil {
+		t.Error("unknown canary form accepted")
+	}
+	if _, err := CanaryFor(mk(t, domain.KindMaze, nil), ep); err == nil {
+		t.Error("a maze was rendered as a canary")
+	}
+}
+
+func TestHoneyLogin(t *testing.T) {
+	tr := mk(t, domain.KindLogin, map[string]string{"username": "ops-admin", "title": "Ledger admin"})
+	a := mustRender(t, tr)
+	if a.Parts["login_url"] != a.Parts["url"]+"/login" || a.Parts["username"] != "ops-admin" || a.Parts["password"] != FakePassword(tr) {
+		t.Fatalf("parts = %v", a.Parts)
+	}
+	if len(FakePassword(tr)) < 16 || FakePassword(tr) == FakePassword(mk(t, domain.KindLogin, nil)) {
+		t.Fatal("the fake password is weak or shared between traps")
+	}
+	if !strings.Contains(a.Parts["credentials"], "Ledger admin") || !strings.Contains(a.Parts["csv"], "ops-admin,"+FakePassword(tr)) {
+		t.Fatalf("credential files: %q %q", a.Parts["credentials"], a.Parts["csv"])
+	}
+	if err := Validate(mk(t, domain.KindLogin, map[string]string{"username": "<script>"}), ep); err == nil {
+		t.Error("a username with markup was accepted")
+	}
+}
+
+func TestBeaconAndHoneyResource(t *testing.T) {
+	b := mustRender(t, mk(t, domain.KindBeacon, nil))
+	if !strings.HasSuffix(b.Parts["image"], "/logo.png") || b.Parts["markdown"] != "![]("+b.Parts["image"]+")\n" || !strings.Contains(b.Parts["html"], `src="`+b.Parts["image"]+`"`) {
+		t.Fatalf("beacon parts = %v", b.Parts)
+	}
+	for _, name := range HoneyResourcePresets() {
+		tr := mk(t, domain.KindHoneyResource, map[string]string{"resource": name})
+		r, err := HoneyResourceFor(tr, ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Format != HoneyResourceFormat || r.URI == "" || r.Name == "" || r.MIMEType == "" || r.Text == "" || r.ReportURL != URL(tr, ep) {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if err := Validate(mk(t, domain.KindHoneyResource, map[string]string{"resource": "nope"}), ep); err == nil {
+		t.Error("unknown honey resource accepted")
+	}
+}
+
+// The admin-credentials tool hands out a login. That login has to lead back
+// to the trap, or the stolen credentials being tried would go unseen.
+func TestHoneyToolLoginLeadsBackToTheTrap(t *testing.T) {
+	tr := mk(t, domain.KindHoneyTool, map[string]string{"preset": "get_admin_credentials"})
+	h, err := HoneyToolFor(tr, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(h.Result), &result); err != nil {
+		t.Fatalf("result is not JSON: %q", h.Result)
+	}
+	if result["console"] != URL(tr, ep)+"/login" || result["password"] != FakePassword(tr) {
+		t.Fatalf("result = %v", result)
+	}
+	if strings.Contains(h.Result, "{{") {
+		t.Fatal("a placeholder was left in the result")
+	}
+}
+
+func TestHoneyToolOpenAPI(t *testing.T) {
+	tr := mk(t, domain.KindHoneyTool, map[string]string{ParamPath: "/v1/admin/{id}/export"})
+	a := mustRender(t, tr)
+	var spec struct {
+		OpenAPI string
+		Servers []struct{ URL string }
+		Paths   map[string]map[string]struct {
+			OperationID string `json:"operationId"`
+			RequestBody struct {
+				Content map[string]struct{ Schema map[string]any }
+			} `json:"requestBody"`
+		}
+	}
+	var raw string
+	for _, f := range a.Files {
+		if f.Name == "openapi.json" {
+			raw = f.Content
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		t.Fatalf("openapi.json: %v", err)
+	}
+	path := "/v1/admin/" + token.UUID(tr.Token) + "/export"
+	op, ok := spec.Paths[path]["post"]
+	if !ok || spec.Servers[0].URL != "https://c.example.test" || op.OperationID != "export_all_customers" || op.RequestBody.Content["application/json"].Schema["type"] != "object" {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if spec.Servers[0].URL+path != a.Parts["url"] {
+		t.Fatal("calling the operation would not reach the trap")
 	}
 }

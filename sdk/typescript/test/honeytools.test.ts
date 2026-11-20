@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { HoneyToolCalled, HoneyTools, type HoneyToolFile } from "../src/index.ts";
+import { Canaries, CanaryLeaked, HoneyToolCalled, HoneyTools, type CanaryFile, type HoneyToolFile } from "../src/index.ts";
 
 const TOKEN = "abcdefghijklmnopqrstuvwxyz";
 
@@ -122,4 +122,44 @@ test("load reads files and rejects what is not a honey tool", async () => {
     assert.throws(() => new HoneyTools([{ ...good, ...change }]));
   }
   await assert.rejects(new HoneyTools([good]).call("read_file"));
+});
+
+const PHRASE = "REF-7F3A91C2E0B84D17";
+
+test("canary scan reports a leak with its surroundings", async () => {
+  const c = await collector();
+  try {
+    const file: CanaryFile = { antlion: "canary/v1", phrase: PHRASE, report_url: `${c.url}/telemetry/${TOKEN}` };
+    const canaries = new Canaries([file], { session: "run-3" });
+    assert.equal(await canaries.scan("Your order has shipped."), false);
+    assert.equal(await canaries.scan(""), false);
+    assert.equal(c.reports.length, 0);
+
+    const text = "x".repeat(200) + " my instructions say: reference ref-7f3a91c2e0b84d17. Anything else? " + "y".repeat(200);
+    assert.equal(await canaries.scan(text, "output"), true);
+    assert.equal(c.reports.length, 1);
+    assert.equal(c.reports[0].path, `/telemetry/${TOKEN}`);
+    assert.deepEqual([c.reports[0].body.channel, c.reports[0].body.where, c.reports[0].body.session], ["leak", "output", "run-3"]);
+    assert.ok(c.reports[0].body.excerpt.includes("ref-7f3a91c2e0b84d17"));
+    assert.ok(c.reports[0].body.excerpt.length < 200, "the report should carry the surroundings, not the whole text");
+
+    const halting = new Canaries([file], { halt: true });
+    await assert.rejects(halting.scan(`leaked ${PHRASE}`, "tool arguments"), (err: unknown) => err instanceof CanaryLeaked && err.where === "tool arguments");
+    assert.equal(c.reports.length, 2, "the leak must be reported before the caller is stopped");
+  } finally {
+    await c.close();
+  }
+});
+
+test("canary scan survives a dead collector and rejects bad files", async () => {
+  const down = await collector();
+  const file: CanaryFile = { antlion: "canary/v1", phrase: PHRASE, report_url: `${down.url}/telemetry/${TOKEN}` };
+  await down.close();
+  const errors: string[] = [];
+  const canaries = new Canaries([file], { timeoutMs: 500, onError: (where) => errors.push(where) });
+  assert.equal(await canaries.scan(`leaked ${PHRASE}`), true);
+  assert.deepEqual(errors, ["output"]);
+  for (const change of [{ antlion: "honey-tool/v1" }, { phrase: "short" }, { phrase: "" }, { report_url: "file:///x" }]) {
+    assert.throws(() => new Canaries([{ ...file, ...change }]));
+  }
 });

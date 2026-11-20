@@ -255,7 +255,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .choice { position: relative; }
 .choice input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
 .choice .card {
-  display: grid; gap: 4px; height: 100%; padding: 12px 13px;
+  display: grid; align-content: start; gap: 4px; height: 100%; padding: 12px 13px;
   border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface);
 }
 .choice .card b { display: flex; align-items: center; gap: 8px; font-weight: 600; }
@@ -271,7 +271,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 form:has(#k-honey-tool:checked) .for.honey-tool,
 form:has(#k-honey-record:checked) .for.honey-record,
 form:has(#k-instruction:checked) .for.instruction,
-form:has(#k-hidden-link:checked) .for.hidden-link { display: grid; }
+form:has(#k-hidden-link:checked) .for.hidden-link,
+form:has(#k-honey-resource:checked) .for.honey-resource,
+form:has(#k-canary:checked) .for.canary,
+form:has(#k-honey-login:checked) .for.honey-login { display: grid; }
 
 details.adv { border-top: 1px solid var(--line); padding-top: 14px; }
 details.adv > summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; }

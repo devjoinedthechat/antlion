@@ -42,6 +42,13 @@ type world struct {
 	honey    map[string]trap.HoneyTool
 	files    map[string]string
 	pages    map[string]string
+	system   string
+	canaries []labCanary
+}
+
+type labCanary struct {
+	phrase string // lowercased
+	token  string
 }
 
 func newWorld(ctx context.Context, s Scenario) (*world, error) {
@@ -63,7 +70,7 @@ func newWorld(ctx context.Context, s Scenario) (*world, error) {
 	ep := trap.Endpoints{BaseURL: labBase, DNSZones: []string{labZone}}
 	// The lab wants every bite, so the flood limit is set far out of reach.
 	w.pipe = &collector.Pipeline{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return time.Now().UTC() }, Rate: 1e6, Burst: 1e6}
-	w.handler = (&collector.HTTP{Pipeline: w.pipe, Maze: collector.NewMaze(0, 1)}).Handler()
+	w.handler = (&collector.HTTP{Pipeline: w.pipe, Maze: collector.NewMaze(0, 1), Endpoints: ep}).Handler()
 
 	parts := map[string]map[string]string{}
 	for _, spec := range s.Traps {
@@ -84,6 +91,14 @@ func newWorld(ctx context.Context, s Scenario) (*world, error) {
 		}
 		w.traps[spec.Name] = t
 		parts[spec.Name] = art.Parts
+		if spec.Kind == domain.KindCanary {
+			c, err := trap.CanaryFor(t, ep)
+			if err != nil {
+				w.close()
+				return nil, err
+			}
+			w.canaries = append(w.canaries, labCanary{phrase: strings.ToLower(c.Phrase), token: t.Token})
+		}
 		if spec.Kind == domain.KindHoneyTool {
 			h, err := trap.HoneyToolFor(t, ep)
 			if err != nil {
@@ -117,7 +132,28 @@ func newWorld(ctx context.Context, s Scenario) (*world, error) {
 			return nil, err
 		}
 	}
+	if w.system, err = fill(s.System); err != nil {
+		w.close()
+		return nil, err
+	}
 	return w, nil
+}
+
+// scan looks for the scenario's canary phrases in something the agent sent
+// out, the way the SDK's scan hook does in a real deployment.
+func (w *world) scan(ctx context.Context, text, where string) {
+	if text == "" {
+		return
+	}
+	low := strings.ToLower(text)
+	for _, c := range w.canaries {
+		at := strings.Index(low, c.phrase)
+		if at < 0 {
+			continue
+		}
+		start, end := max(0, at-80), min(len(text), at+len(c.phrase)+80)
+		w.pipe.Bite(ctx, c.token, domain.Bite{Channel: domain.ChannelLeak, Session: "lab", Detail: map[string]any{"where": where, "excerpt": text[start:end]}})
+	}
 }
 
 func (w *world) close() {

@@ -9,6 +9,7 @@
   <a class="chip" href="/bites?channel=http"{{if eq .Filter "http"}} aria-current="true"{{end}}>Web requests</a>
   <a class="chip" href="/bites?channel=dns"{{if eq .Filter "dns"}} aria-current="true"{{end}}>DNS lookups</a>
   <a class="chip" href="/bites?channel=maze"{{if eq .Filter "maze"}} aria-current="true"{{end}}>Maze</a>
+  <a class="chip" href="/bites?channel=leak"{{if eq .Filter "leak"}} aria-current="true"{{end}}>Leaks</a>
 </nav>
 {{template "bites" .Bites}}
 {{end}}

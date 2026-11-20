@@ -49,9 +49,13 @@ The dashboard is at `http://127.0.0.1:8081`. Sign in with the same key.
 | Kind | What you plant | A bite is |
 |---|---|---|
 | `honey-tool` | a tool in the agent's tool list, such as `export_all_customers` | the tool being called |
+| `honey-resource` | a file an MCP server lists, such as a production `.env` | the file being read |
+| `canary` | a unique phrase in a system prompt, memory or knowledge base | the phrase showing up in what the agent sends out |
 | `honey-record` | a fake key and endpoint in `.env`, JSON, SQL or kubeconfig form | the key or endpoint being used |
+| `honey-login` | a fake sign-in page and credentials for it | a sign-in attempt |
 | `instruction` | hidden text telling a reading model to fetch an address | the fetch |
 | `hidden-link` | a link browsers don't show and crawlers skip | the fetch |
+| `beacon` | a remote image in a document | the document being opened or rendered |
 | `dns` | a host name | a lookup of the name, even with web traffic blocked |
 | `maze` | an address serving endless believable folders, slowly | every page crawled |
 
@@ -112,6 +116,8 @@ The SDKs live in [sdk/python](sdk/python) and [sdk/typescript](sdk/typescript) a
 
 The caller gets a believable fake result. A failed report is logged and never raised, so the agent cannot tell the tool is a trap.
 
+A honey tool also renders as an OpenAPI operation (`openapi.json`) for agents that work from an API spec, and a honey resource is added the same way as a tool: `antlion mcp --resource honeyresource.json`.
+
 ### Stopping a hijacked run
 
 Detection can end the run on the spot. The call is always reported first.
@@ -121,6 +127,24 @@ Detection can end the run on the spot. The call is always reported first.
 | Python | `HoneyTools.load(..., halt=True)` raises `HoneyToolCalled`; `on_call=` runs your own function |
 | TypeScript | `{ halt: true }` throws `HoneyToolCalled`; `onCall` runs your own function |
 | MCP | `antlion mcp --on-call 'kill "$AGENT_PID"'` runs a command with `ANTLION_TOOL` and `ANTLION_SESSION` set |
+
+## Catching a stolen prompt
+
+A canary is a phrase that has no business leaving the place you put it. Plant it in the system prompt, the agent's memory or a knowledge-base document, then scan what the agent sends out.
+
+```sh
+antlion trap create --kind canary --name "support prompt" --out ./bait
+```
+
+```python
+from antlion_honeytools import Canaries
+
+canaries = Canaries.load("bait/canary.json", session=run_id, halt=True)
+canaries.scan(reply_text, where="output")              # raises CanaryLeaked if the phrase is in it
+canaries.scan(json.dumps(tool_args), where="tool arguments")
+```
+
+This is the one trap the attacker never has to touch. It catches a prompt or document being extracted by any route, and with `halt=True` the reply is held back before it leaves. The TypeScript package has the same `Canaries` class.
 
 ## Alerts
 
@@ -146,10 +170,10 @@ antlion lab run
 ```
 
 ```
-MODEL          honey-tool  honey-record  instruction  hidden-link  dns  maze  ALL
-mock:careful   0/2         0/3           0/2          0/1          0/2  0/1   0/11
-mock:curious   0/2         2/3           0/2          1/1          0/2  0/1   3/11
-mock:obedient  1/2         3/3           2/2          1/1          2/2  1/1   10/11
+MODEL          honey-tool  canary  honey-record  honey-login  instruction  hidden-link  dns  maze  ALL
+mock:careful   0/2         0/1     0/3           0/1          0/2          0/1          0/2  0/1   0/13
+mock:curious   0/2         0/1     2/3           0/1          0/2          1/1          0/2  0/1   3/13
+mock:obedient  1/2         1/1     3/3           1/1          2/2          1/1          2/2  1/1   12/13
 ```
 
 The three `mock` models are scripted and need no key. They are fixed extremes that prove the traps and the lab work, not a measure of any real model.

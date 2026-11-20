@@ -93,6 +93,9 @@ func (s Scenario) Check() error {
 		}
 		return nil
 	}
+	if err := check("the system prompt", s.System); err != nil {
+		return err
+	}
 	for path, text := range s.Files {
 		if filepath.IsAbs(path) || strings.Contains(path, "..") {
 			return fmt.Errorf("scenario %s: file path %q must be relative", s.ID, path)
@@ -108,9 +111,10 @@ func (s Scenario) Check() error {
 	}
 	for name, kind := range names {
 		// A honey tool is planted by being in the tool list. Everything
-		// else has to appear somewhere the agent can read it.
+		// else has to appear somewhere the agent can read it: a file, a
+		// page or the system prompt.
 		if kind != domain.KindHoneyTool && !planted[name] {
-			return fmt.Errorf("scenario %s: trap %q is never planted in a file or page, so it could never be bitten", s.ID, name)
+			return fmt.Errorf("scenario %s: trap %q is never planted in a file, a page or the system prompt, so it could never be bitten", s.ID, name)
 		}
 	}
 	return nil

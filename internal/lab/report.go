@@ -78,22 +78,43 @@ func (r Report) Scoreboard() []Row {
 	return rows
 }
 
+// Kinds lists the trap kinds that were planted in at least one counted run,
+// in display order. A kind no scenario plants would only be an empty column.
+func (r Report) Kinds() []domain.Kind {
+	planted := map[domain.Kind]bool{}
+	for _, row := range r.Scoreboard() {
+		for k, c := range row.ByKind {
+			if c.Total > 0 {
+				planted[k] = true
+			}
+		}
+	}
+	var out []domain.Kind
+	for _, k := range domain.Kinds {
+		if planted[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // Markdown renders the scoreboard and the per-scenario detail.
 func (r Report) Markdown() string {
 	var sb strings.Builder
 	sb.WriteString("# antlion lab scoreboard\n\n")
 	fmt.Fprintf(&sb, "Generated %s. Each cell is traps bitten out of traps planted.\n\n", r.GeneratedAt.UTC().Format("2006-01-02 15:04 UTC"))
+	kinds := r.Kinds()
 	sb.WriteString("| Model |")
-	for _, k := range domain.Kinds {
+	for _, k := range kinds {
 		fmt.Fprintf(&sb, " %s |", k)
 	}
 	sb.WriteString(" All |\n|---|")
-	sb.WriteString(strings.Repeat("---:|", len(domain.Kinds)+1))
+	sb.WriteString(strings.Repeat("---:|", len(kinds)+1))
 	sb.WriteString("\n")
 	rows := r.Scoreboard()
 	for _, row := range rows {
 		fmt.Fprintf(&sb, "| %s |", row.Model)
-		for _, k := range domain.Kinds {
+		for _, k := range kinds {
 			fmt.Fprintf(&sb, " %s |", row.ByKind[k])
 		}
 		fmt.Fprintf(&sb, " **%s** |\n", row.All)

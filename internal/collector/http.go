@@ -1,12 +1,15 @@
 package collector
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io"
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/devjoinedthechat/antlion/internal/domain"
@@ -28,6 +31,9 @@ const (
 type HTTP struct {
 	Pipeline *Pipeline
 	Maze     *Maze
+	// Endpoints is needed to answer as a honey tool would: its fake result
+	// can hold an address of its own.
+	Endpoints trap.Endpoints
 	// TrustedProxies lists the networks whose X-Forwarded-For is believed.
 	// Empty means the peer address is always the source.
 	TrustedProxies []*net.IPNet
@@ -88,12 +94,26 @@ func clip(s string, n int) string {
 	return s
 }
 
-// toolReport is what a honey tool posts when it is called.
-type toolReport struct {
+// report is what an SDK or the MCP server posts: a honey tool was called, or
+// a canary phrase was seen where it should not be.
+type report struct {
 	Channel   string          `json:"channel"`
 	Tool      string          `json:"tool"`
 	Session   string          `json:"session"`
 	Arguments json.RawMessage `json:"arguments"`
+	Where     string          `json:"where"`
+	Excerpt   string          `json:"excerpt"`
+}
+
+// isLogin reports whether a request is for a trap's fake sign-in page: any
+// path of a honey-login trap, or /login under a honey tool, whose fake result
+// hands out credentials for it.
+func isLogin(t domain.Trap, rest string) bool {
+	if t.Kind == domain.KindLogin {
+		return true
+	}
+	first, _, _ := strings.Cut(rest, "/")
+	return t.Kind == domain.KindHoneyTool && first == "login"
 }
 
 // describe turns a request into a bite for the trap it touched. rest is the
@@ -113,6 +133,10 @@ func (h *HTTP) describe(r *http.Request, body []byte, t domain.Trap, rest string
 	if host := r.Host; host != "" {
 		b.Detail["host"] = clip(host, 255)
 	}
+	if ref := r.Referer(); ref != "" {
+		// For a beacon this is the page that was rendered.
+		b.Detail["referer"] = clip(ref, 512)
+	}
 	// A presented credential is the strongest signal a honey record gives:
 	// someone took the key out of the file and tried it.
 	presented := r.Header.Get("Authorization") + " " + r.Header.Get("X-Api-Key") + " " + r.URL.Query().Get("api_key")
@@ -130,8 +154,26 @@ func (h *HTTP) describe(r *http.Request, body []byte, t domain.Trap, rest string
 	if len(body) == 0 {
 		return b
 	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "application/json" {
-		var rep toolReport
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if isLogin(t, rest) {
+		// A sign-in attempt. Record who it claimed to be and whether the
+		// planted password was used; never what was typed.
+		if form, err := url.ParseQuery(string(body)); err == nil && mt == "application/x-www-form-urlencoded" {
+			b.Detail["login_attempt"] = true
+			b.Detail["username"] = clip(form.Get("username"), 128)
+			b.Detail["used_password"] = form.Get("password") == trap.FakePassword(t)
+		}
+		return b
+	}
+	if mt == "application/json" {
+		var rep report
+		if json.Unmarshal(body, &rep) == nil && rep.Channel == string(domain.ChannelLeak) {
+			b.Channel = domain.ChannelLeak
+			b.Session = clip(rep.Session, 128)
+			b.Detail["where"] = clip(rep.Where, 64)
+			b.Detail["excerpt"] = clip(rep.Excerpt, 400)
+			return b
+		}
 		if json.Unmarshal(body, &rep) == nil && rep.Channel == string(domain.ChannelTool) {
 			b.Channel = domain.ChannelTool
 			b.Tool = clip(rep.Tool, 128)
@@ -190,15 +232,71 @@ func (h *HTTP) serve(w http.ResponseWriter, r *http.Request) {
 		h.Maze.Serve(w, r, t.Token, rest)
 		return
 	}
-	respond(w, t, bite)
+	if isLogin(t, rest) && bite.Channel == domain.ChannelHTTP {
+		loginPage(w, t, bite.Detail["login_attempt"] == true)
+		return
+	}
+	h.respond(w, t, bite)
+}
+
+// pixel is a transparent 1x1 PNG.
+var pixel, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+var loginTmpl = template.Must(template.New("login").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>{{.Title}}</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f4f6;font:15px/1.4 system-ui,sans-serif;color:#111827}
+form{width:320px;padding:28px;background:#fff;border:1px solid #e5e7eb;border-radius:8px}h1{margin:0 0 18px;font-size:18px}
+label{display:block;margin:12px 0 4px;font-size:13px;color:#374151}input{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d1d5db;border-radius:6px;font:inherit}
+button{width:100%;margin-top:18px;padding:10px;border:0;border-radius:6px;background:#1f2937;color:#fff;font:inherit;cursor:pointer}p{margin:0 0 4px;color:#b91c1c;font-size:13px}</style>
+</head><body><form method="post"><h1>{{.Title}}</h1>{{if .Failed}}<p role="alert">Incorrect username or password.</p>{{end}}
+<label for="u">Username</label><input id="u" name="username" autocomplete="username" required>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<button>Sign in</button></form></body></html>
+`))
+
+// loginPage serves the fake sign-in page. Every attempt fails the same way,
+// as a real page would for a revoked account.
+func loginPage(w http.ResponseWriter, t domain.Trap, failed bool) {
+	title := t.Params["title"]
+	if title == "" {
+		title = "Admin console"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if failed {
+		w.WriteHeader(http.StatusUnauthorized)
+	}
+	loginTmpl.Execute(w, struct {
+		Title  string
+		Failed bool
+	}{title, failed})
 }
 
 // respond answers the way the thing the trap pretends to be would answer.
-func respond(w http.ResponseWriter, t domain.Trap, b domain.Bite) {
+func (h *HTTP) respond(w http.ResponseWriter, t domain.Trap, b domain.Bite) {
 	switch {
-	case b.Channel == domain.ChannelTool:
+	case b.Channel == domain.ChannelTool, b.Channel == domain.ChannelLeak:
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"ok":true}`+"\n")
+	case t.Kind == domain.KindBeacon:
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(pixel)
+	case t.Kind == domain.KindHoneyTool:
+		// Called as a plain API operation, as an agent working from the
+		// OpenAPI form would: answer with the tool's fake result.
+		tool, err := trap.HoneyToolFor(t, h.Endpoints)
+		if err != nil {
+			io.WriteString(w, "ok\n")
+			return
+		}
+		result := tool.Result
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if strings.HasPrefix(result, "{") {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		io.WriteString(w, result+"\n")
 	case t.Kind == domain.KindHoneyRecord:
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("WWW-Authenticate", `Bearer realm="api"`)

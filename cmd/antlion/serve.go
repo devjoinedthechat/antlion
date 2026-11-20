@@ -109,7 +109,7 @@ func serve(ctx context.Context, args []string) error {
 
 	now := func() time.Time { return time.Now().UTC() }
 	pipe := &collector.Pipeline{Store: st, Log: log, Now: now}
-	col := &collector.HTTP{Pipeline: pipe, Maze: collector.NewMaze(c.mazeDelay, 64), TrustedProxies: proxies}
+	col := &collector.HTTP{Pipeline: pipe, Maze: collector.NewMaze(c.mazeDelay, 64), Endpoints: ep, TrustedProxies: proxies}
 	svc := &api.Service{Store: st, Endpoints: ep, Client: alert.NewClient(c.blockPrivateSinks), Now: now, Log: log}
 	disp := &alert.Dispatcher{Store: st, Client: svc.Client, Log: log, Now: now}
 

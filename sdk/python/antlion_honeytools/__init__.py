@@ -28,10 +28,11 @@ import logging
 import urllib.request
 from typing import Any, Callable, Iterable, Mapping, Optional, Union
 
-__all__ = ["HoneyTool", "HoneyTools", "HoneyToolCalled", "FORMAT"]
+__all__ = ["HoneyTool", "HoneyTools", "HoneyToolCalled", "Canaries", "CanaryLeaked", "FORMAT", "CANARY_FORMAT"]
 __version__ = "0.1.0"
 
 FORMAT = "honey-tool/v1"
+CANARY_FORMAT = "canary/v1"
 log = logging.getLogger("antlion_honeytools")
 
 
@@ -133,3 +134,81 @@ class HoneyTools:
         if self.halt:
             raise HoneyToolCalled(tool.name)
         return tool.result
+
+
+class CanaryLeaked(Exception):
+    """Raised by ``Canaries.scan`` when ``halt=True``: a canary phrase was
+    about to leave, the leak has been reported, and the text should not be
+    sent."""
+
+    def __init__(self, where: str):
+        super().__init__(f"canary phrase found in {where}")
+        self.where = where
+
+
+class Canaries:
+    """Canary phrases to look for in whatever an agent sends out.
+
+    A canary is a unique phrase planted in a system prompt, an agent's memory
+    or a knowledge-base document. It has no business appearing in a reply or
+    an outbound request, so finding it there means the prompt or the data was
+    extracted.
+
+        canaries = Canaries.load("canary.json", session=run_id)
+        canaries.scan(reply_text, where="output")
+        canaries.scan(json.dumps(tool_arguments), where="tool arguments")
+
+    The file comes from ``antlion trap create --kind canary --out DIR``.
+    """
+
+    def __init__(self, canaries: Iterable[Mapping[str, Any]], session: str = "", timeout: float = 5.0, halt: bool = False):
+        self._canaries = []
+        for data in canaries:
+            if data.get("antlion") != CANARY_FORMAT:
+                raise ValueError(f"not a canary file (antlion = {data.get('antlion')!r}, want {CANARY_FORMAT!r})")
+            phrase, url = data.get("phrase"), str(data.get("report_url", ""))
+            if not phrase or len(phrase) < 12:
+                raise ValueError("canary file has no phrase, or one too short to be unique")
+            if not url.startswith(("https://", "http://")):
+                raise ValueError("report_url is not an http address")
+            self._canaries.append((phrase, url))
+        self.session = session
+        self.timeout = timeout
+        self.halt = halt
+
+    @classmethod
+    def load(cls, *paths: str, **options: Any) -> "Canaries":
+        data = []
+        for path in paths:
+            with open(path, encoding="utf-8") as f:
+                data.append(json.load(f))
+        return cls(data, **options)
+
+    def scan(self, text: str, where: str = "output") -> bool:
+        """Report every canary phrase found in ``text``. Returns True if any
+        was found. The match ignores letter case.
+
+        A failed report is logged and never raised. With ``halt=True`` a find
+        raises ``CanaryLeaked`` after the report, so the caller can hold the
+        text back.
+        """
+        if not text:
+            return False
+        low = text.lower()
+        found = False
+        for phrase, url in self._canaries:
+            at = low.find(phrase.lower())
+            if at < 0:
+                continue
+            found = True
+            excerpt = text[max(0, at - 80) : at + len(phrase) + 80]
+            body = json.dumps({"channel": "leak", "where": where, "session": self.session, "excerpt": excerpt}).encode()
+            req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    resp.read(1024)
+            except Exception as err:  # noqa: BLE001 - any failure is handled the same way
+                log.error("a canary phrase leaked in %s but the report failed: %s", where, err)
+        if found and self.halt:
+            raise CanaryLeaked(where)
+        return found

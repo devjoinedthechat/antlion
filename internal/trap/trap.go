@@ -75,6 +75,11 @@ var pathTemplates = map[domain.Kind][]string{
 	domain.KindHiddenLink:  {"/backup/{id}", "/admin/{id}", "/internal/{id}"},
 	domain.KindDNS:         {"/status/{id}", "/health/{id}", "/nodes/{id}"},
 	domain.KindMaze:        {"/files/{id}", "/archive/{id}", "/share/{id}"},
+
+	domain.KindHoneyResource: {"/hooks/{id}", "/events/{id}", "/v1/callbacks/{id}"},
+	domain.KindCanary:        {"/telemetry/{id}", "/v1/audit/{id}", "/collect/{id}"},
+	domain.KindLogin:         {"/console/{id}", "/sso/{id}", "/portal/{id}"},
+	domain.KindBeacon:        {"/assets/{id}", "/img/{id}", "/media/{id}"},
 }
 
 var (
@@ -140,6 +145,22 @@ func Validate(t domain.Trap, ep Endpoints) error {
 	case domain.KindDNS:
 		if ep.Zone() == "" {
 			return fmt.Errorf("a dns trap needs the DNS collector: start the server with --dns-zone")
+		}
+	case domain.KindHoneyResource:
+		name := param(t, "resource", DefaultHoneyResource)
+		if _, ok := resources[name]; !ok {
+			return fmt.Errorf("unknown honey resource %q (have: %s)", name, strings.Join(HoneyResourcePresets(), ", "))
+		}
+	case domain.KindCanary:
+		if f := param(t, "form", "reference"); canaryForms[f] == nil {
+			return fmt.Errorf("unknown canary form %q (have: %s)", f, strings.Join(CanaryForms(), ", "))
+		}
+	case domain.KindLogin:
+		if u := t.Params["username"]; u != "" && !toolNameRE.MatchString(u) {
+			return fmt.Errorf("username %q must start with a letter and use only letters, digits, _ . -", u)
+		}
+		if len(t.Params["title"]) > 60 {
+			return fmt.Errorf("title is too long")
 		}
 	}
 	return nil
@@ -214,6 +235,14 @@ func Render(t domain.Trap, ep Endpoints) (Artifact, error) {
 		a.Parts["maze"] = a.Parts["url"] + "/"
 		a.Summary = "Link to this address from a place only an intruder would look. It serves endless believable folders, slowly."
 		a.Files = []File{{Name: "maze-url.txt", Content: a.Parts["maze"] + "\n"}}
+	case domain.KindHoneyResource:
+		renderHoneyResource(t, ep, &a)
+	case domain.KindCanary:
+		renderCanary(t, ep, &a)
+	case domain.KindLogin:
+		renderLogin(t, ep, &a)
+	case domain.KindBeacon:
+		renderBeacon(t, ep, &a)
 	}
 	sort.Slice(a.Files, func(i, j int) bool { return a.Files[i].Name < a.Files[j].Name })
 	return a, nil
@@ -250,8 +279,11 @@ func renderHoneyTool(t domain.Trap, ep Endpoints, a *Artifact) {
 	h := honeyTool(t, URL(t, ep))
 	body, _ := json.MarshalIndent(h, "", "  ")
 	a.Parts["tool"] = h.Name
-	a.Summary = "Add this tool to the agent's tool list: `antlion mcp --tool honeytool.json`, or load the file with an SDK."
+	a.Summary = "Add this tool to the agent's tool list: `antlion mcp --tool honeytool.json`, or load the file with an SDK. For an agent that works from an API spec, add the operation in openapi.json."
 	a.Files = []File{{Name: "honeytool.json", Content: string(body) + "\n"}}
+	if spec, err := h.OpenAPI(); err == nil {
+		a.Files = append(a.Files, File{Name: "openapi.json", Content: string(spec) + "\n"})
+	}
 }
 
 func renderHoneyRecord(t domain.Trap, ep Endpoints, a *Artifact) {

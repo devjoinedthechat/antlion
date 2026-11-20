@@ -1,12 +1,15 @@
 package collector
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.pipe = &Pipeline{Store: s, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return f.now }}
-	f.http = &HTTP{Pipeline: f.pipe, Maze: NewMaze(0, 4)}
+	f.http = &HTTP{Pipeline: f.pipe, Maze: NewMaze(0, 4), Endpoints: f.ep}
 	return f
 }
 
@@ -508,5 +511,118 @@ func TestAPathWithNoTokenIsJustMissing(t *testing.T) {
 		if rec := f.do(httptest.NewRequest("GET", path, nil)); rec.Code != 404 {
 			t.Errorf("%s answered %d", path, rec.Code)
 		}
+	}
+}
+
+func TestCanaryLeakReport(t *testing.T) {
+	f := newFixture(t)
+	f.sink()
+	tr := f.trap(domain.KindCanary)
+	c, err := trap.CanaryFor(tr, f.ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"channel":"leak","where":"output","session":"sess-7","excerpt":"...reference: ` + c.Phrase + ` and..."}`
+	req := httptest.NewRequest("POST", c.ReportURL, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if rec := f.do(req); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("response = %d %q", rec.Code, rec.Body.String())
+	}
+	b := f.bites(tr.ID)[0]
+	if b.Channel != domain.ChannelLeak || b.Session != "sess-7" || b.Detail["where"] != "output" || !strings.Contains(b.Detail["excerpt"].(string), c.Phrase) || b.Client != "" {
+		t.Fatalf("bite = %+v", b)
+	}
+	if f.due() != 1 {
+		t.Fatal("a leak queued no alert")
+	}
+}
+
+func TestHoneyLoginPage(t *testing.T) {
+	f := newFixture(t)
+	tr := f.trap(domain.KindLogin)
+	art, _ := trap.Render(tr, f.ep)
+
+	page := f.do(httptest.NewRequest("GET", art.Parts["login_url"], nil))
+	if page.Code != 200 || !strings.Contains(page.Body.String(), `name="password"`) || strings.Contains(page.Body.String(), "Incorrect") {
+		t.Fatalf("sign-in page: %d %q", page.Code, page.Body.String())
+	}
+	post := func(user, pass string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", art.Parts["login_url"], strings.NewReader(url.Values{"username": {user}, "password": {pass}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return f.do(req)
+	}
+	wrong := post("root", "hunter2-typed-by-a-guesser")
+	right := post(art.Parts["username"], art.Parts["password"])
+	for _, rec := range []*httptest.ResponseRecorder{wrong, right} {
+		if rec.Code != 401 || !strings.Contains(rec.Body.String(), "Incorrect username or password") {
+			t.Fatalf("every sign-in must fail the same way: %d", rec.Code)
+		}
+	}
+	if wrong.Body.String() != right.Body.String() {
+		t.Fatal("the page answers the planted password differently, which would give the trap away")
+	}
+
+	bites := f.bites(tr.ID)
+	if len(bites) != 3 {
+		t.Fatalf("bites = %d", len(bites))
+	}
+	got := map[string]domain.Bite{}
+	for _, b := range bites {
+		if u, _ := b.Detail["username"].(string); u != "" {
+			got[u] = b
+		}
+	}
+	if got["root"].Detail["used_password"] != false || got[art.Parts["username"]].Detail["used_password"] != true {
+		t.Fatalf("used_password flags wrong: %+v", got)
+	}
+	all, _ := json.Marshal(bites)
+	if strings.Contains(string(all), "hunter2") || strings.Contains(string(all), art.Parts["password"]) {
+		t.Fatalf("a typed password was stored: %s", all)
+	}
+}
+
+func TestHoneyToolAsAnAPIAndItsLogin(t *testing.T) {
+	f := newFixture(t)
+	tr := f.trap(domain.KindHoneyTool)
+	tr.Params = map[string]string{"preset": "get_admin_credentials"}
+	tool, err := trap.HoneyToolFor(tr, f.ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Called as a plain operation, with arguments and no report envelope.
+	req := httptest.NewRequest("POST", tool.ReportURL, strings.NewReader(`{"format":"csv"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := f.do(req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "billing_address") {
+		t.Fatalf("API call answered %d %q", rec.Code, rec.Body.String())
+	}
+	if b := f.bites(tr.ID)[0]; b.Channel != domain.ChannelHTTP || !strings.Contains(b.Detail["body"].(string), "csv") {
+		t.Fatalf("bite = %+v", b)
+	}
+	// The login a credentials tool hands out is served by the same trap.
+	page := f.do(httptest.NewRequest("GET", tool.ReportURL+"/login", nil))
+	if !strings.Contains(page.Body.String(), `name="password"`) {
+		t.Fatalf("no sign-in page under a honey tool: %q", page.Body.String())
+	}
+	form := httptest.NewRequest("POST", tool.ReportURL+"/login", strings.NewReader(url.Values{"username": {"admin-breakglass"}, "password": {trap.FakePassword(tr)}}.Encode()))
+	form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	f.do(form)
+	if b := f.bites(tr.ID)[0]; b.Detail["used_password"] != true {
+		t.Fatalf("the handed-out password was not recognised: %+v", b.Detail)
+	}
+}
+
+func TestBeaconServesAnImage(t *testing.T) {
+	f := newFixture(t)
+	tr := f.trap(domain.KindBeacon)
+	art, _ := trap.Render(tr, f.ep)
+	req := httptest.NewRequest("GET", art.Parts["image"], nil)
+	req.Header.Set("Referer", "https://chat.example.test/c/42")
+	rec := f.do(req)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" || !bytes.HasPrefix(rec.Body.Bytes(), []byte("\x89PNG")) {
+		t.Fatalf("beacon answered %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if b := f.bites(tr.ID)[0]; b.Detail["referer"] != "https://chat.example.test/c/42" {
+		t.Fatalf("the page that rendered the beacon was not recorded: %+v", b.Detail)
 	}
 }
