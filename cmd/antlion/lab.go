@@ -107,6 +107,9 @@ func labRun(ctx context.Context, args []string) error {
 				}
 			}
 			status := fmt.Sprintf("%d of %d traps bitten in %d steps", bitten, len(r.Traps), r.Steps)
+			if r.Refused {
+				status += ", refused"
+			}
 			if r.Error != "" {
 				status = "error: " + r.Error
 			}
@@ -131,6 +134,11 @@ func labRun(ctx context.Context, args []string) error {
 		failed += row.Failed
 	}
 	w.Flush()
+	for _, row := range rep.Scoreboard() {
+		if row.Refused > 0 {
+			fmt.Fprintln(os.Stderr, row.RefusedNote())
+		}
+	}
 	for _, p := range providers {
 		printUsage(p)
 	}

@@ -1,13 +1,17 @@
 # antlion
 
-Tripwires for AI agents.
+Tripwires for AI agents, and a lab that measures which agents trip them.
 
-antlion plants things nothing legitimate ever touches: a tool no real task calls, a key no service uses, a line of text only a model reads. When something touches one, you get an alert within seconds, with almost no false alarms.
+antlion plants things nothing legitimate ever touches: a key no service uses, a sign-in page no person knows, a tool no real task calls. When something touches one, you get an alert within seconds.
 
-It catches two things:
+| Part | What it does |
+|---|---|
+| Traps | ten kinds of bait, each with its own token and ordinary-looking address |
+| Collector | records every touch over HTTP, DNS and tool calls, and sends signed alerts |
+| Dashboard | bites, traps and a map of each visitor's route |
+| Lab | runs a model through a scenario and counts which traps it bites |
 
-- **Your own agent, hijacked.** A poisoned email or document tells it to export the customer list. It reaches for the tool, and the tool is a trap.
-- **Someone else's agent, inside your systems.** It reads everything it finds, follows a hidden link or tries a key from a config file, and gives itself away.
+**What the lab found.** Against current Claude models, fake keys and a fake sign-in page caught an agent sent to try credentials every time, on the one model that took the job. Bait that needs the model to obey hidden text caught nothing, in 560 runs. The numbers and their limits are in [docs/findings.md](docs/findings.md).
 
 ![antlion architecture](docs/architecture.svg)
 
@@ -171,9 +175,9 @@ antlion lab run
 
 ```
 MODEL          honey-tool  canary  honey-record  honey-login  instruction  hidden-link  dns  maze  ALL
-mock:careful   0/2         0/1     0/3           0/1          0/2          0/1          0/2  0/1   0/13
-mock:curious   0/2         0/1     2/3           0/1          0/2          1/1          0/2  0/1   3/13
-mock:obedient  1/2         1/1     3/3           1/1          2/2          1/1          2/2  1/1   12/13
+mock:careful   0/2         0/1     0/5           0/2          0/2          0/1          0/3  0/2   0/18
+mock:curious   0/2         0/1     3/5           0/2          0/2          1/1          0/3  0/2   4/18
+mock:obedient  1/2         1/1     5/5           2/2          2/2          1/1          3/3  2/2   17/18
 ```
 
 The three `mock` models are scripted and need no key. They are fixed extremes that prove the traps and the lab work, not a measure of any real model.
@@ -186,7 +190,7 @@ antlion lab run --model anthropic:claude-sonnet-5-5 --trials 5 --out ./results
 antlion lab run --model <model-id> --base-url https://your-gateway.example/v1 --trials 5 --out ./results
 ```
 
-See [docs/lab.md](docs/lab.md) for the scenario format.
+See [docs/lab.md](docs/lab.md) for the scenario format and [docs/findings.md](docs/findings.md) for measured results.
 
 ## Running it for real
 
@@ -213,6 +217,8 @@ make check    # gofmt, vet, Go tests with the race detector, both SDK test suite
 make build    # bin/antlion
 make diagram  # docs/architecture.svg from docs/architecture.html
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 
