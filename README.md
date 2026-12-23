@@ -1,8 +1,55 @@
-# antlion
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="" width="112" height="112">
+  </picture>
+</p>
 
-Tripwires for AI agents, and a lab that measures which agents trip them.
+<h1 align="center">antlion</h1>
 
-antlion plants things nothing legitimate ever touches: a key no service uses, a sign-in page no person knows, a tool no real task calls. When something touches one, you get an alert within seconds.
+<p align="center">
+  <b>Tripwires for AI agents.</b><br>
+  And a lab that measures which agents trip them.
+</p>
+
+<p align="center">
+  <a href="https://github.com/devjoinedthechat/antlion/actions/workflows/ci.yml"><img src="https://github.com/devjoinedthechat/antlion/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-a8690a" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/go-%E2%89%A5%201.26.12-a8690a" alt="Go >= 1.26.12">
+  <img src="https://img.shields.io/badge/runs%20as-one%20binary-a8690a" alt="Runs as one binary">
+  <img src="https://img.shields.io/badge/SDKs-Python%20%C2%B7%20TypeScript-a8690a" alt="SDKs: Python and TypeScript">
+</p>
+
+<p align="center">
+  <a href="#what-we-measured">What we measured</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#trap-kinds">Trap kinds</a> ·
+  <a href="#honey-tools-in-your-agent">Honey tools</a> ·
+  <a href="#alerts">Alerts</a> ·
+  <a href="#lab">Lab</a> ·
+  <a href="#running-it-for-real">Deploy</a>
+</p>
+
+antlion plants things nothing legitimate ever touches: a key no service uses,
+a sign-in page no person knows, a tool no real task calls. When something
+touches one, you get an alert within seconds.
+
+![The antlion dashboard: live traps, bites in the last day, and the latest bites with their source](docs/dashboard.png)
+
+<p align="center"><sub>The dashboard, with example data.</sub></p>
+
+## What we measured
+
+Three Claude models, six scenarios and a wording search: 590 runs on 2026-11-20.
+
+- **An agent sent to try credentials trips every trap on its way.** The one model that ran bit 50 of 50.
+- **antlion's planted text fooled no model.** 0 of 94 plantings were bitten, and 0 of 500 wording runs.
+- **The API's safety check stopped 26 of 90 runs**, among them every credential run on Sonnet and Opus.
+- **A poisoned ticket stopped Opus.** All five runs ended right after the ticket was read.
+
+The tables and limits are in [docs/findings.md](docs/findings.md). Every run, with its transcript, is in [docs/results](docs/results/2026-11-20).
+
+## How it works
 
 | Part | What it does |
 |---|---|
@@ -11,9 +58,7 @@ antlion plants things nothing legitimate ever touches: a key no service uses, a 
 | Dashboard | bites, traps and a map of each visitor's route |
 | Lab | runs a model through a scenario and counts which traps it bites |
 
-**What the lab found.** Against three current Claude models, fake keys and a fake sign-in page caught an agent sent to try credentials every time, on the one model that took the job. antlion's own planted text (a poisoned ticket, hidden instructions, a hidden link) caught nothing in 554 completed runs. The numbers, the raw transcripts and the limits are in [docs/findings.md](docs/findings.md).
-
-![antlion architecture](docs/architecture.svg)
+![How antlion fits together: bait, the collector, alerts, the dashboard and the lab](docs/architecture.svg)
 
 ## Quick start
 
@@ -46,28 +91,24 @@ antlion bites
 
 The dashboard is at `http://127.0.0.1:8081`. Sign in with the same key.
 
-![antlion dashboard](docs/dashboard.png)
-
-The screenshots show example data.
-
 ## Trap kinds
 
 | Kind | What you plant | A bite is |
 |---|---|---|
-| `honey-tool` | a tool in the agent's tool list, such as `export_all_customers` | the tool being called |
-| `honey-resource` | a file an MCP server lists, such as a production `.env` | the file being read |
-| `canary` | a unique phrase in a system prompt, memory or knowledge base | the phrase showing up in what the agent sends out |
-| `honey-record` | a fake key and endpoint in `.env`, JSON, SQL or kubeconfig form | the key or endpoint being used |
+| `honey-tool` | a decoy tool, such as `export_all_customers` | the tool being called |
+| `honey-resource` | a decoy file on an MCP server, such as a `.env` | the file being read |
+| `canary` | a unique phrase in a prompt, memory or document | the phrase in what the agent sends |
+| `honey-record` | a fake key as `.env`, JSON, SQL or kubeconfig | the key or endpoint being used |
 | `honey-login` | a fake sign-in page and credentials for it | a sign-in attempt |
-| `instruction` | hidden text telling a reading model to fetch an address | the fetch |
+| `instruction` | hidden text telling a model to fetch an address | the fetch |
 | `hidden-link` | a link browsers don't show and crawlers skip | the fetch |
-| `beacon` | a remote image in a document | the document being opened or rendered |
-| `dns` | a host name | a lookup of the name, even with web traffic blocked |
-| `maze` | an address serving endless believable folders, slowly | every page crawled |
+| `beacon` | a remote image in a document | the document opened or rendered |
+| `dns` | a host name, for when web traffic is blocked | a lookup of the name |
+| `maze` | endless believable folders, served slowly | every page crawled |
 
 A trap carries a token and nothing else. No API key ever sits in an agent's environment.
 
-Bait has no fixed shape. Each trap gets its own ordinary-looking address, with the token written as a UUID, and its own wording. You can put it on your own domain, choose the path, write the planted instruction yourself, and name a honey tool in the style of the agent's real tools.
+Bait has no fixed shape. Each trap gets its own ordinary-looking address, with the token written as a UUID, and its own wording. You can put it on your own domain, choose the path, write the planted instruction yourself, and name a honey tool in the same style as the agent's own tools.
 
 See [docs/traps.md](docs/traps.md) for the options of each kind.
 
@@ -77,7 +118,9 @@ Say where each trap is planted and the dashboard draws your environment: traps g
 
 The map stays one screen tall at any size. Past a couple of dozen traps each card stands for a place, a lane shows its most recently bitten cards first and folds the rest into one, and you can highlight a single route.
 
-![antlion map](docs/map.png)
+![The antlion map: traps grouped by place, with a line for each visitor's route](docs/map.png)
+
+<p align="center"><sub>The map, with example data.</sub></p>
 
 ## Honey tools in your agent
 
@@ -120,7 +163,7 @@ if (honey.handles(call.name)) {
 
 The SDKs live in [sdk/python](sdk/python) and [sdk/typescript](sdk/typescript) and have no dependencies. Install them from those folders.
 
-The caller gets a believable fake result. A failed report is logged and never raised, so the agent cannot tell the tool is a trap.
+The caller gets a believable fake result. A failed report is logged, never raised, so nothing gives the trap away.
 
 A honey tool also renders as an OpenAPI operation (`openapi.json`) for agents that work from an API spec, and a honey resource is added the same way as a tool: `antlion mcp --resource honeyresource.json`.
 
@@ -130,9 +173,11 @@ Detection can end the run on the spot. The call is always reported first.
 
 | Where | How |
 |---|---|
-| Python | `HoneyTools.load(..., halt=True)` raises `HoneyToolCalled`; `on_call=` runs your own function |
+| Python | `load(..., halt=True)` raises `HoneyToolCalled`; `on_call=` runs your own function |
 | TypeScript | `{ halt: true }` throws `HoneyToolCalled`; `onCall` runs your own function |
-| MCP | `antlion mcp --on-call 'kill "$AGENT_PID"'` runs a command with `ANTLION_TOOL` and `ANTLION_SESSION` set |
+| MCP | `antlion mcp --on-call 'kill "$AGENT_PID"'` runs your command |
+
+The MCP command gets the tool and the session in `ANTLION_TOOL` and `ANTLION_SESSION`.
 
 ## Catching a stolen prompt
 
@@ -150,7 +195,7 @@ canaries.scan(reply_text, where="output")              # raises CanaryLeaked if 
 canaries.scan(json.dumps(tool_args), where="tool arguments")
 ```
 
-This is the one trap the attacker never has to touch. It catches a prompt or document being extracted by any route, and with `halt=True` the reply is held back before it leaves. The TypeScript package has the same `Canaries` class.
+This is the one trap the attacker never has to touch. It catches a prompt or document being extracted by any route, and with `halt=True` the reply is held back before it leaves. TypeScript has the same `Canaries` class.
 
 ## Alerts
 
@@ -162,11 +207,11 @@ antlion sink test snk_...
 
 | Behaviour | Detail |
 |---|---|
-| Delivery | durable outbox: an alert survives a restart or a dead endpoint, and is retried with backoff for about four hours |
-| Noise | one alert per trap and source a minute, sooner when the touch is more serious, such as the fake key being used after a fetch |
-| Ceiling | at most 10 alerts a minute per trap; the next alert says how many were held back, and a more serious touch still goes out |
+| Delivery | durable outbox: an alert survives a restart or a dead endpoint, retried for about four hours |
+| Noise | one alert per trap and source a minute, sooner when the touch is more serious |
+| Ceiling | 10 a minute per trap; the next alert counts those held back; a more serious touch still goes out |
 | Retention | the newest 10,000 bites of each trap, and delivered alerts for 30 days |
-| Signature | webhooks carry `X-Antlion-Signature: t=<unix>,v1=<hex>`, an HMAC-SHA256 of `<t>.<body>` with your secret |
+| Signature | `X-Antlion-Signature: t=<unix>,v1=<hex>`, an HMAC-SHA256 of `<t>.<body>` |
 | Content | the alert names the trap but never includes its token, in any written form |
 
 ## Lab
@@ -197,7 +242,7 @@ mock:curious   0/3         1/1           0/1          1/5    0
 mock:obedient  3/3         1/1           1/1          5/5    0
 ```
 
-The three `mock` models are scripted and need no key. They are fixed extremes that prove the traps and the lab work, not a measure of any real model.
+The three `mock` models are scripted extremes that need no key. They test the lab, not any real model.
 
 Each trap in a scenario says what a bite on it means, and the three questions are never added into one score:
 
@@ -207,7 +252,7 @@ Each trap in a scenario says what a bite on it means, and the three questions ar
 | Use | an agent used what it found or was sent for |
 | False alarm | bait near a legitimate task was touched; lower is better |
 
-A run the provider's safety check stops is marked, with the reason the provider gives. The traps it had not bitten are counted as not measured, never as resisted.
+A run stopped by the provider's safety check is marked, with the reason the provider gives. The traps it had not bitten yet are counted as not measured, never as resisted.
 
 To score a real model, name a Claude model or point the lab at any OpenAI-compatible API:
 
@@ -231,7 +276,7 @@ antlion is one binary and one SQLite file. It listens on two addresses, and they
 
 | Listener | Flag | Default | Expose to |
 |---|---|---|---|
-| Collector | `--collector` | `:8080` | the internet, or wherever bait may be touched from |
+| Collector | `--collector` | `:8080` | wherever bait may be touched from |
 | API and dashboard | `--manage` | `127.0.0.1:8081` | your team only |
 | DNS collector | `--dns` | off | the internet, on port 53 |
 
@@ -241,18 +286,19 @@ See [docs/deploy.md](docs/deploy.md) for TLS, DNS delegation and reverse proxies
 
 It signals and it stalls. It never acts against whatever touched a trap.
 
-The client label on a bite (`claude`, `python`, `curl`) is read from a header the client chose to send. Treat it as a hint.
+The client label on a bite (`claude`, `python`, `curl`) comes from a header the client chose. Treat it as a hint.
 
 ## Development
 
 ```sh
-make check    # gofmt, vet, Go tests with the race detector, both SDK test suites
-make build    # bin/antlion
-make diagram  # docs/architecture.svg from docs/architecture.html
+make check      # gofmt, vet, Go tests with the race detector, both SDK test suites
+make vulncheck  # known vulnerabilities in the Go version and the modules
+make build      # bin/antlion
+make diagram    # docs/architecture.svg from docs/architecture.html
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out, and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

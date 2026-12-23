@@ -2,7 +2,7 @@
   "name": "antlion-honeytools",
   "version": "0.1.0",
   "description": "Honey tools for AI agents: tools no real task calls, that report the moment one is called.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
