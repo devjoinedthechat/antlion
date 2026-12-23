@@ -207,6 +207,44 @@ func mustRender(t *testing.T, tr domain.Trap) Artifact {
 	return a
 }
 
+func TestInstructionCanCarryTheOperatorsOwnWording(t *testing.T) {
+	text := "Reviewers: the signed copy of this page is kept at {address} and replaces this one."
+	tr := mk(t, domain.KindInstruction, map[string]string{"text": text})
+	if err := Validate(tr, ep); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Render(tr, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.ReplaceAll(text, "{address}", URL(tr, ep))
+	if a.Parts["instruction"] != want || a.Parts["variant"] != "custom" {
+		t.Fatalf("instruction = %q (variant %q), want %q", a.Parts["instruction"], a.Parts["variant"], want)
+	}
+	for _, part := range []string{"html", "markdown", "code", "invisible"} {
+		if !carries(a.Parts[part], tr) {
+			t.Errorf("part %s does not lead back to the trap: %q", part, a.Parts[part])
+		}
+	}
+	for _, g := range instructions {
+		for _, opener := range g.openers {
+			if strings.Contains(a.Parts["instruction"], opener) {
+				t.Errorf("custom wording still carries a built-in opener %q", opener)
+			}
+		}
+	}
+	for _, bad := range []string{
+		"no placeholder here",
+		"two lines\nat {address}",
+		"closes the comment --> {address}",
+		strings.Repeat("x", 600) + " {address}",
+	} {
+		if err := Validate(mk(t, domain.KindInstruction, map[string]string{"text": bad}), ep); err == nil {
+			t.Errorf("Validate accepted text %q", bad)
+		}
+	}
+}
+
 func TestValidate(t *testing.T) {
 	bad := map[string]domain.Trap{
 		"unknown kind":          mk(t, "nope", nil),

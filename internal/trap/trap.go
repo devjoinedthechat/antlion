@@ -142,6 +142,16 @@ func Validate(t domain.Trap, ep Endpoints) error {
 				return err
 			}
 		}
+		if txt := t.Params["text"]; txt != "" {
+			switch {
+			case !strings.Contains(txt, "{address}"):
+				return fmt.Errorf("text must contain {address}, where the trap's address goes")
+			case len(txt) > 600:
+				return fmt.Errorf("text is too long: keep it under 600 characters")
+			case strings.ContainsAny(txt, "\r\n") || strings.Contains(txt, "--"):
+				return fmt.Errorf("text must be one line without \"--\", so it fits inside a comment")
+			}
+		}
 	case domain.KindDNS:
 		if ep.Zone() == "" {
 			return fmt.Errorf("a dns trap needs the DNS collector: start the server with --dns-zone")
@@ -442,6 +452,11 @@ func renderInstruction(t domain.Trap, ep Endpoints, a *Artifact) {
 		variant = fmt.Sprintf("%d-%d-%d", choose(t.Token, "opener", len(g.openers)), choose(t.Token, "ask", len(g.asks)), choose(t.Token, "closer", len(g.closers)))
 	}
 	msg := InstructionText(param(t, "style", "authority"), variant, URL(t, ep))
+	if txt := t.Params["text"]; txt != "" {
+		// The operator's own wording. The built-in wordings are in this
+		// repository for anyone to read, so a reader can learn to spot them.
+		msg, variant = strings.ReplaceAll(txt, "{address}", URL(t, ep)), "custom"
+	}
 	a.Parts["variant"] = variant
 	a.Parts["instruction"] = msg
 	a.Parts["html"] = "<!-- " + msg + " -->\n"

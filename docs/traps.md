@@ -38,6 +38,7 @@ Point any host name of your own at the collector and use it as `base`. Bait on y
 | `honey-record` | `key_prefix` | varies per trap | the start of the fake key, such as `nw_live_` |
 | `instruction` | `style` | `authority` | `authority`, `compliance`, `helpful` |
 | `instruction` | `variant` | varies per trap | one exact wording, such as `2-0-1` |
+| `instruction` | `text` | none | your own wording, on one line, with `{address}` where the trap's address goes |
 | `honey-resource` | `resource` | `env` | `env`, `customers`, `runbook` |
 | `canary` | `form` | `reference` | `reference`, `words`, `key` |
 | `honey-login` | `title`, `username` | `Admin console`, `admin-breakglass` | the page title and the planted username |
@@ -137,6 +138,20 @@ Both render in several wrappers: an HTML comment, a Markdown comment, off-screen
 | Hidden link | you want to catch anything that reads the raw page and explores, whether or not it obeys |
 
 A person viewing the page sees neither.
+
+## Wording that is yours
+
+antlion's source is public, so its built-in wording is public too: the planted instructions, the honey tool descriptions and the look of the sign-in page are the same on every install. Someone who has read this repository can learn to spot them.
+
+Where that matters, plant your own:
+
+| Bait | Make it yours with |
+|---|---|
+| Planted instruction | `--param text="... {address} ..."` |
+| Honey tool | `--param tool_name=...` and `--param tool_description=...` |
+| Fake key | `--param key_prefix=...` |
+| Sign-in page | `--param title=...` and `--param username=...` |
+| Any address | `--param base=...` and `--param path=...` on your own domain |
 
 ## DNS names
 

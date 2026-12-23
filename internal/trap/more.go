@@ -109,7 +109,8 @@ const CanaryFormat = "canary/v1"
 var canaryWords = []string{"amber", "basalt", "cedar", "delta", "ember", "fjord", "garnet", "harbor", "indigo", "juniper", "kestrel", "lantern", "meridian", "nimbus", "onyx", "pewter", "quartz", "russet", "sable", "tundra", "umber", "vesper", "willow", "zephyr"}
 
 // canaryForms shape the phrase so it fits where it is planted. Each carries
-// at least 64 random bits, so it cannot occur by chance and cannot be guessed.
+// more than 60 random bits (the words form about 62: three words out of 24
+// and 12 hex digits), so it cannot occur by chance and cannot be guessed.
 var canaryForms = map[string]func(token string) string{
 	"reference": func(tok string) string { return "REF-" + strings.ToUpper(derive(tok, "canary", 16)) },
 	"words": func(tok string) string {
