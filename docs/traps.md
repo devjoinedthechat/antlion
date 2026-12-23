@@ -193,6 +193,8 @@ So a visitor who fetches the sign-in page and then uses the planted password a f
 
 A tool call or a canary report names its own session, and the session counts as the source. The per-trap limit stops a caller from sending an alert with every new session name. Alerts it holds back are counted: the next alert for the trap carries the count in its `suppressed` field, and Slack shows it as a line.
 
+The per-trap limit never hides a more serious touch. If the limit was spent on fetches and the fake key is then used, that alert still goes out. There are three levels of seriousness, so this adds at most two alerts a minute.
+
 ## What is kept
 
 | Data | Kept |

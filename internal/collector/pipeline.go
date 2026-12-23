@@ -37,7 +37,8 @@ type Pipeline struct {
 	// MaxAlertsPerTrap caps the alerts one trap sends in one AlertEvery,
 	// whatever the source. A caller chooses its own session name, so the
 	// per-source rule alone would let it send an alert with every new name.
-	// Alerts held back are counted in the next one that goes out. Default 10.
+	// Alerts held back are counted in the next one that goes out. A touch
+	// more serious than any alerted in the window still goes out. Default 10.
 	MaxAlertsPerTrap int
 
 	mu        sync.Mutex
@@ -65,6 +66,8 @@ type trapAlerts struct {
 	start      time.Time
 	sent       int
 	suppressed int
+	// level is the most serious touch alerted in this window, -1 for none.
+	level int
 }
 
 // drops counts one trap's bites lost to the flood limit.
@@ -203,10 +206,14 @@ func (p *Pipeline) shouldAlert(trapID, source string, level int, now time.Time) 
 		if ta != nil {
 			held = ta.suppressed
 		}
-		ta = &trapAlerts{start: now, suppressed: held}
+		ta = &trapAlerts{start: now, suppressed: held, level: -1}
 		p.trapAlert[trapID] = ta
 	}
-	if ta.sent >= ceiling {
+	// A touch more serious than any alerted in this window goes out even at
+	// the ceiling. Otherwise a visitor could spend the ceiling on fetches
+	// and then use the key unannounced. There are three levels, so this adds
+	// at most two alerts a window.
+	if ta.sent >= ceiling && level <= ta.level {
 		ta.suppressed++
 		if ta.suppressed == 1 {
 			p.Log.Warn("alert limit: holding alerts back", "trap", trapID, "limit_per_window", ceiling, "window", every.String())
@@ -214,6 +221,9 @@ func (p *Pipeline) shouldAlert(trapID, source string, level int, now time.Time) 
 		return false, 0
 	}
 	ta.sent++
+	if level > ta.level {
+		ta.level = level
+	}
 	suppressed, ta.suppressed = ta.suppressed, 0
 	return true, suppressed
 }

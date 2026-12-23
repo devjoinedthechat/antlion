@@ -170,6 +170,46 @@ func TestAlertCeilingPerTrapCountsWhatItHolds(t *testing.T) {
 	}
 }
 
+// A visitor with many addresses could fill the ceiling with plain fetches
+// and then use the key with no alert. The more serious touch must go out.
+func TestTheCeilingNeverHidesAMoreSeriousTouch(t *testing.T) {
+	f := newFixture(t)
+	f.sink()
+	rec := f.trap(domain.KindHoneyRecord)
+	art, _ := trap.Render(rec, f.ep)
+	fetch := func(ip string) {
+		req := httptest.NewRequest("GET", art.Parts["endpoint"], nil)
+		req.RemoteAddr = ip + ":5000"
+		f.do(req)
+	}
+	use := func(ip string) {
+		req := httptest.NewRequest("GET", art.Parts["endpoint"]+"/invoices", nil)
+		req.Header.Set("Authorization", "Bearer "+art.Parts["key"])
+		req.RemoteAddr = ip + ":5000"
+		f.do(req)
+	}
+	for i := 0; i < 12; i++ {
+		fetch("203.0.113." + string(rune('1'+i%9)) + string(rune('0'+i/9)))
+	}
+	if n := f.due(); n != 10 {
+		t.Fatalf("12 fetches from 12 addresses queued %d alerts, want the ceiling of 10", n)
+	}
+	use("198.51.100.7")
+	p := f.payloads()
+	if len(p) != 11 || !strings.Contains(p[10].Summary, "fake key") {
+		t.Fatalf("the fake key was used at the ceiling: %d alerts, last %q", len(p), p[len(p)-1].Summary)
+	}
+	if p[10].Suppressed != 2 {
+		t.Fatalf("the alert says %d were held back, want 2", p[10].Suppressed)
+	}
+	// The same level again is held: the exception cannot be used to flood.
+	use("198.51.100.8")
+	use("198.51.100.9")
+	if n := f.due(); n != 11 {
+		t.Fatalf("more key uses at the ceiling queued %d alerts, want 11", n)
+	}
+}
+
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
