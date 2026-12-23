@@ -6,7 +6,7 @@
 make check
 ```
 
-It needs Go 1.26, Python 3.9 or newer and Node 22.18 or newer. Nothing in it needs a network, a model or a key.
+It needs Go 1.26.12 or newer, Python 3.9 or newer and Node 22.18 or newer. Nothing in it needs a network, a model or a key.
 
 ## Where things are
 

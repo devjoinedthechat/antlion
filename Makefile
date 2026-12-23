@@ -1,6 +1,6 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test check diagram
+.PHONY: build test check vulncheck diagram
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/antlion ./cmd/antlion
@@ -15,6 +15,10 @@ check:
 	sh scripts/gofmt-check.sh
 	go vet ./...
 	$(MAKE) test
+
+# Known vulnerabilities in the Go version and the modules. Needs a network.
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 diagram:
 	python3 scripts/diagram-svg.py
