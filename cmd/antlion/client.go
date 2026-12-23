@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/devjoinedthechat/antlion/internal/domain"
 	"github.com/devjoinedthechat/antlion/internal/trap"
@@ -196,17 +197,33 @@ func trapCmd(ctx context.Context, args []string) error {
 	return fmt.Errorf("unknown trap command %q", args[0])
 }
 
+// printable makes text from a bite safe to print. A bite's path, tool name and
+// session are whatever the visitor sent, and a terminal acts on control
+// characters: an escape sequence could rewrite the screen or the clipboard.
+// Each one is shown as its code instead.
+func printable(s string) string {
+	var sb strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u2028' || r == '\u2029' {
+			fmt.Fprintf(&sb, `\u%04x`, r)
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String()
+}
+
 func describeBite(b domain.Bite) string {
 	switch b.Channel {
 	case domain.ChannelTool:
-		return fmt.Sprintf("called %s session=%s", b.Tool, b.Session)
+		return fmt.Sprintf("called %s session=%s", printable(b.Tool), printable(b.Session))
 	case domain.ChannelDNS:
-		return fmt.Sprintf("lookup %s %s", b.DNSType, b.DNSName)
+		return fmt.Sprintf("lookup %s %s", printable(b.DNSType), printable(b.DNSName))
 	case domain.ChannelLeak:
 		where, _ := b.Detail["where"].(string)
-		return fmt.Sprintf("canary leaked in %s session=%s", where, b.Session)
+		return fmt.Sprintf("canary leaked in %s session=%s", printable(where), printable(b.Session))
 	default:
-		s := b.Method + " " + b.Path
+		s := printable(b.Method) + " " + printable(b.Path)
 		if used, _ := b.Detail["used_key"].(bool); used {
 			s += " (fake key used)"
 		}
@@ -261,7 +278,7 @@ func bitesCmd(ctx context.Context, args []string) error {
 			if src == "" {
 				src = "-"
 			}
-			fmt.Printf("%s  %-4s  %-15s  %-10s  %s  %s\n", b.At.Format(time.RFC3339), b.Channel, src, b.Client, b.TrapID, describeBite(b))
+			fmt.Printf("%s  %-4s  %-15s  %-10s  %s  %s\n", b.At.Format(time.RFC3339), printable(string(b.Channel)), printable(src), printable(b.Client), printable(b.TrapID), describeBite(b))
 		}
 		return nil
 	}
