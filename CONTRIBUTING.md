@@ -33,8 +33,13 @@ It needs Go 1.26.12 or newer, Python 3.9 or newer and Node 22.18 or newer. Nothi
 
 ## Lab results
 
-A new row for [docs/findings.md](docs/findings.md) is welcome. Give the models, the date, the command, the trial count and the number of refused or failed runs. Scripted `mock` runs are not findings.
+A new row for [docs/findings.md](docs/findings.md) is welcome. Scripted `mock` runs are not findings.
+
+- Run with `--transcripts --out <dir>` and add the folder under `docs/results/<date>/`, so every number can be recounted with `antlion lab report`.
+- Give the models, the date, the command and the trial count.
+- Report stopped and failed runs as they are. A trap in a stopped run was not measured.
+- Read the transcripts before you publish them. They hold what the model wrote, and nothing from your machine or account belongs in them.
 
 ## Commits
 
-Run `make check` before you push. Keep API keys and lab output out of commits; `lab-results/` is ignored for that reason.
+Run `make check` before you push. Keep API keys and unread lab output out of commits; `lab-results/` is ignored for that reason.
