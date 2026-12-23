@@ -182,7 +182,7 @@ export class CanaryLeaked extends Error {
  */
 export class Canaries {
   readonly session: string;
-  private readonly canaries: Array<{ phrase: string; url: string }> = [];
+  private readonly canaries: Array<{ pattern: RegExp; url: string }> = [];
   private readonly timeoutMs: number;
   private readonly onError: (where: string, error: unknown) => void;
   private readonly halt: boolean;
@@ -194,7 +194,10 @@ export class Canaries {
       }
       if (!f.phrase || f.phrase.length < 12) throw new Error("canary file has no phrase, or one too short to be unique");
       if (!/^https?:\/\//.test(f.report_url ?? "")) throw new Error("report_url is not an http address");
-      this.canaries.push({ phrase: f.phrase.toLowerCase(), url: f.report_url });
+      // Matched on the text as written, so the excerpt is cut from the right
+      // place even where lowercasing would change its length.
+      const escaped = f.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      this.canaries.push({ pattern: new RegExp(escaped, "i"), url: f.report_url });
     }
     this.session = options.session ?? "";
     this.timeoutMs = options.timeoutMs ?? 5000;
@@ -217,13 +220,12 @@ export class Canaries {
    */
   async scan(text: string, where = "output"): Promise<boolean> {
     if (!text) return false;
-    const low = text.toLowerCase();
     let found = false;
-    for (const { phrase, url } of this.canaries) {
-      const at = low.indexOf(phrase);
-      if (at < 0) continue;
+    for (const { pattern, url } of this.canaries) {
+      const hit = pattern.exec(text);
+      if (!hit) continue;
       found = true;
-      const excerpt = text.slice(Math.max(0, at - 80), at + phrase.length + 80);
+      const excerpt = text.slice(Math.max(0, hit.index - 80), hit.index + hit[0].length + 80);
       try {
         const response = await fetch(url, {
           method: "POST",

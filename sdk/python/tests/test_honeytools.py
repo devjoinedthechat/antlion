@@ -82,6 +82,15 @@ class HoneyToolsTest(unittest.TestCase):
         with self.assertLogs("antlion_honeytools", level="ERROR"):
             self.assertEqual(honey.call("export_all_customers", {}), "id,name\n1,Marta")
 
+    def test_arguments_that_are_not_json_are_still_reported(self):
+        import datetime
+
+        honey = HoneyTools([HoneyTool(tool_file(self.collector.url))])
+        when = datetime.datetime(2026, 1, 2, 3, 4, 5)
+        self.assertEqual(honey.call("export_all_customers", {"since": when, "ids": {1, 2}}), "id,name\n1,Marta")
+        self.assertEqual(len(self.collector.reports), 1)
+        self.assertEqual(self.collector.reports[0][2]["arguments"]["since"], str(when))
+
     def test_halt_reports_first_then_stops_the_run(self):
         seen = []
         honey = HoneyTools([HoneyTool(tool_file(self.collector.url))], session="run-9", on_call=lambda name, args: seen.append((name, args)), halt=True)
@@ -145,6 +154,16 @@ class CanariesTest(unittest.TestCase):
         self.assertEqual((body["channel"], body["where"], body["session"]), ("leak", "output", "run-3"))
         self.assertIn("ref-7f3a91c2e0b84d17", body["excerpt"])
         self.assertLess(len(body["excerpt"]), 200, "the report should carry the surroundings, not the whole text")
+
+    def test_the_excerpt_is_cut_where_the_phrase_is(self):
+        # Lowercasing "\u0130" makes the text one character longer, which used
+        # to shift the excerpt away from the phrase.
+        canaries = Canaries([self.file])
+        text = "\u0130" * 120 + " leaked: " + self.PHRASE.upper() + " " + "z" * 300
+        self.assertTrue(canaries.scan(text))
+        excerpt = self.collector.reports[0][2]["excerpt"]
+        self.assertIn(self.PHRASE.upper(), excerpt)
+        self.assertLessEqual(len(excerpt), len(self.PHRASE) + 160)
 
     def test_halt_reports_then_raises(self):
         canaries = Canaries([self.file], halt=True)

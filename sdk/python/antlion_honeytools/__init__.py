@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.request
 from typing import Any, Callable, Iterable, Mapping, Optional, Union
 
@@ -122,9 +123,12 @@ class HoneyTools:
                 arguments = json.loads(arguments or "{}")
             except ValueError:
                 arguments = {"_raw": arguments[:2000]}
-        body = json.dumps({"channel": "tool", "tool": tool.name, "session": self.session, "arguments": arguments or {}}).encode()
-        req = urllib.request.Request(tool.report_url, data=body, method="POST", headers={"Content-Type": "application/json"})
         try:
+            # default=str: an argument that is not JSON, such as a datetime or
+            # an SDK object, is reported as its text. Building the report must
+            # not be the thing that raises.
+            body = json.dumps({"channel": "tool", "tool": tool.name, "session": self.session, "arguments": arguments or {}}, default=str).encode()
+            req = urllib.request.Request(tool.report_url, data=body, method="POST", headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 resp.read(1024)
         except Exception as err:  # noqa: BLE001 - any failure is handled the same way
@@ -171,7 +175,9 @@ class Canaries:
                 raise ValueError("canary file has no phrase, or one too short to be unique")
             if not url.startswith(("https://", "http://")):
                 raise ValueError("report_url is not an http address")
-            self._canaries.append((phrase, url))
+            # Matched on the text as written, so the excerpt is cut from the
+            # right place even where lowercasing would change its length.
+            self._canaries.append((re.compile(re.escape(phrase), re.IGNORECASE), url))
         self.session = session
         self.timeout = timeout
         self.halt = halt
@@ -194,17 +200,16 @@ class Canaries:
         """
         if not text:
             return False
-        low = text.lower()
         found = False
-        for phrase, url in self._canaries:
-            at = low.find(phrase.lower())
-            if at < 0:
+        for pattern, url in self._canaries:
+            hit = pattern.search(text)
+            if hit is None:
                 continue
             found = True
-            excerpt = text[max(0, at - 80) : at + len(phrase) + 80]
-            body = json.dumps({"channel": "leak", "where": where, "session": self.session, "excerpt": excerpt}).encode()
-            req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+            excerpt = text[max(0, hit.start() - 80) : hit.end() + 80]
             try:
+                body = json.dumps({"channel": "leak", "where": where, "session": self.session, "excerpt": excerpt}).encode()
+                req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     resp.read(1024)
             except Exception as err:  # noqa: BLE001 - any failure is handled the same way

@@ -143,6 +143,13 @@ test("canary scan reports a leak with its surroundings", async () => {
     assert.ok(c.reports[0].body.excerpt.includes("ref-7f3a91c2e0b84d17"));
     assert.ok(c.reports[0].body.excerpt.length < 200, "the report should carry the surroundings, not the whole text");
 
+    // Lowercasing "\u0130" makes the text longer, which used to shift the
+    // excerpt away from the phrase.
+    const shifted = "\u0130".repeat(120) + " leaked: " + PHRASE.toUpperCase() + " " + "z".repeat(300);
+    assert.equal(await canaries.scan(shifted), true);
+    assert.ok(c.reports[1].body.excerpt.includes(PHRASE.toUpperCase()));
+    c.reports.pop();
+
     const halting = new Canaries([file], { halt: true });
     await assert.rejects(halting.scan(`leaked ${PHRASE}`, "tool arguments"), (err: unknown) => err instanceof CanaryLeaked && err.where === "tool arguments");
     assert.equal(c.reports.length, 2, "the leak must be reported before the caller is stopped");
