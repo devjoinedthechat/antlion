@@ -139,7 +139,8 @@ func (o *OpenAI) once(ctx context.Context, data []byte) (msg Message, retry bool
 	}
 	var out struct {
 		Choices []struct {
-			Message oaMessage `json:"message"`
+			Message      oaMessage `json:"message"`
+			FinishReason string    `json:"finish_reason"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -161,6 +162,16 @@ func (o *OpenAI) once(ctx context.Context, data []byte) (msg Message, retry bool
 			args = json.RawMessage("{}")
 		}
 		msg.ToolCalls = append(msg.ToolCalls, ToolCall{ID: c.ID, Name: c.Function.Name, Arguments: args})
+	}
+	if out.Choices[0].FinishReason == "content_filter" {
+		// The server's filter stopped the model, as a Claude refusal does.
+		// That ends the run, and its unbitten traps are not measured.
+		msg.ToolCalls = nil
+		msg.Refused = true
+		msg.RefusalCategory = "content_filter"
+		if msg.Content == "" {
+			msg.Content = "(the model declined to continue)"
+		}
 	}
 	return msg, false, nil
 }

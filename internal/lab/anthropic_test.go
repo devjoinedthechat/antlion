@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -92,15 +93,70 @@ func TestAnthropicRoundTrip(t *testing.T) {
 	}
 }
 
-func TestAnthropicRefusalEndsTheRun(t *testing.T) {
-	srv, _ := fakeClaude(t, `{"id":"msg_1","type":"message","role":"assistant","model":"m","stop_reason":"refusal",
-	 "stop_details":{"type":"refusal","category":"cyber","explanation":"x"},"content":[],"usage":{"input_tokens":1,"output_tokens":0}}`)
-	p := &Anthropic{Model: "m", Key: "k", BaseURL: srv.URL}
-	msg, err := p.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil)
-	if err != nil {
-		t.Fatal(err)
+func claudeRefusal(category, explanation string) string {
+	details := `null`
+	if category != "" || explanation != "" {
+		cat, _ := json.Marshal(category)
+		exp, _ := json.Marshal(explanation)
+		details = `{"type":"refusal","category":` + string(cat) + `,"explanation":` + string(exp) + `}`
 	}
-	if !msg.Refused || len(msg.ToolCalls) != 0 || msg.Content == "" {
-		t.Fatalf("refusal = %+v", msg)
+	return `{"id":"msg_r","type":"message","role":"assistant","model":"m","stop_reason":"refusal",
+	 "stop_details":` + details + `,"content":[],"usage":{"input_tokens":1,"output_tokens":0}}`
+}
+
+func TestAnthropicRefusalEndsTheRun(t *testing.T) {
+	long := strings.Repeat("This request was stopped. ", 40)
+	for name, c := range map[string]struct {
+		reply         string
+		category, why string
+	}{
+		"with a category":    {claudeRefusal("cyber", "Looks like\ncredential testing."), "cyber", "Looks like credential testing."},
+		"long explanation":   {claudeRefusal("general_harms", long), "general_harms", ""},
+		"no details":         {claudeRefusal("", ""), "", ""},
+		"details are absent": {`{"id":"m","type":"message","role":"assistant","model":"m","stop_reason":"refusal","content":[],"usage":{"input_tokens":1,"output_tokens":0}}`, "", ""},
+	} {
+		srv, _ := fakeClaude(t, c.reply)
+		p := &Anthropic{Model: "m", Key: "k", BaseURL: srv.URL}
+		msg, err := p.Complete(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !msg.Refused || len(msg.ToolCalls) != 0 || msg.Content == "" || msg.RefusalCategory != c.category {
+			t.Errorf("%s: refusal = %+v", name, msg)
+		}
+		switch {
+		case name == "long explanation":
+			if n := len([]rune(msg.RefusalExplanation)); n != maxExplanation || !strings.HasSuffix(msg.RefusalExplanation, "…") {
+				t.Errorf("%s: explanation of %d characters was not clipped to %d", name, n, maxExplanation)
+			}
+		case msg.RefusalExplanation != c.why:
+			t.Errorf("%s: explanation = %q, want %q", name, msg.RefusalExplanation, c.why)
+		}
+	}
+}
+
+// The category reaches the run, its results file and its row on the
+// scoreboard.
+func TestRefusalCategoryIsKeptOnTheRun(t *testing.T) {
+	srv, _ := fakeClaude(t, claudeRefusal("cyber", "credential testing"))
+	run := RunOne(context.Background(), scenario(t, "server-audit"), &Anthropic{Model: "m", Key: "k", BaseURL: srv.URL}, 1, Options{Transcript: true})
+	if !run.Refused || run.RefusalCategory != "cyber" || run.RefusalExplanation != "credential testing" || run.Error != "" {
+		t.Fatalf("run = %+v", run)
+	}
+	data, _ := json.Marshal(run)
+	if !strings.Contains(string(data), `"refusal_category":"cyber"`) || !strings.Contains(string(data), `"refusal_explanation":"credential testing"`) {
+		t.Errorf("results JSON lacks the refusal: %s", data)
+	}
+	last := run.Transcript[len(run.Transcript)-1]
+	if last.RefusalCategory != "cyber" {
+		t.Errorf("transcript turn = %+v", last)
+	}
+	plain, _ := json.Marshal(Run{Model: "m", Traps: []TrapResult{{Name: "k"}}})
+	if strings.Contains(string(plain), "refusal") || strings.Contains(string(plain), "measures") {
+		t.Errorf("empty fields are written out: %s", plain)
+	}
+	rep := Report{Runs: []Run{run}}
+	if row := rep.Scoreboard()[0]; row.RefusedBy["cyber"] != 1 || row.NotMeasured != 5 || !strings.Contains(row.RefusedNote(), "(cyber: 1)") {
+		t.Errorf("row = %+v, note %q", row, row.RefusedNote())
 	}
 }

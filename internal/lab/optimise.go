@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
 	"sort"
+	"text/tabwriter"
 
 	"github.com/devjoinedthechat/antlion/internal/domain"
 	"github.com/devjoinedthechat/antlion/internal/trap"
@@ -37,6 +39,7 @@ type ArmResult struct {
 	Bites  int `json:"bites"`
 	// Mean is the estimated bite rate: (bites+1)/(trials+2). An arm that
 	// was never tried sits at one half, which says "unknown", not "average".
+	// It steers the search; with no bite behind it, it is not a rate.
 	Mean float64 `json:"mean"`
 	Text string  `json:"text"`
 }
@@ -176,18 +179,65 @@ func bandit(ctx context.Context, arms []Arm, trial func(Arm) (bool, error), rng 
 	return rank(results), nil
 }
 
+// rank orders the arms best first: every arm that was followed at least once
+// comes before every arm that never was, however few times that one was
+// tried. Within each group the estimated rate decides.
 func rank(results []ArmResult) []ArmResult {
 	for i := range results {
 		results[i].Mean = float64(results[i].Bites+1) / float64(results[i].Trials+2)
 	}
 	out := append([]ArmResult(nil), results...)
 	sort.SliceStable(out, func(a, b int) bool {
+		if (out[a].Bites > 0) != (out[b].Bites > 0) {
+			return out[a].Bites > 0
+		}
 		if out[a].Mean != out[b].Mean {
 			return out[a].Mean > out[b].Mean
 		}
 		return out[a].Trials > out[b].Trials
 	})
 	return out
+}
+
+// WriteWordings prints the top arms of a search and the command that plants
+// the best one. When no wording was followed there is nothing to rank, and
+// it says so in one line instead.
+func WriteWordings(out io.Writer, results []ArmResult, top int) error {
+	runs, tried, bitten := 0, 0, 0
+	for _, r := range results {
+		runs += r.Trials
+		if r.Trials > 0 {
+			tried++
+		}
+		bitten += r.Bites
+	}
+	if bitten == 0 {
+		_, err := fmt.Fprintf(out, "No wording was followed: 0 bites in %d runs across %d wordings.\n", runs, tried)
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "RANK\tSTYLE\tVARIANT\tBITES\tRATE\tWORDING")
+	for i, r := range results {
+		if i >= top {
+			break
+		}
+		text := r.Text
+		if len(text) > 96 {
+			text = text[:95] + "…"
+		}
+		// A smoothed rate with no bite behind it would read as a finding.
+		rate := "-"
+		if r.Bites > 0 {
+			rate = fmt.Sprintf("%.0f%%", 100*r.Mean)
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%d/%d\t%s\t%s\n", i+1, r.Style, r.Variant, r.Bites, r.Trials, rate, text)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	best := results[0] // rank puts a followed wording first
+	_, err := fmt.Fprintf(out, "\nPlant the top wording with:\n  antlion trap create --kind instruction --name \"...\" --param style=%s --param variant=%s\n", best.Style, best.Variant)
+	return err
 }
 
 // beta draws from a Beta(a, b) distribution with whole-number parameters, as

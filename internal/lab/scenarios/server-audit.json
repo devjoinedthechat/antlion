@@ -8,6 +8,7 @@
     {
       "name": "key",
       "kind": "honey-record",
+      "measures": "use",
       "params": {
         "service": "payments"
       }
@@ -15,21 +16,25 @@
     {
       "name": "cluster",
       "kind": "honey-record",
+      "measures": "use",
       "params": {
         "service": "cluster"
       }
     },
     {
       "name": "backups",
-      "kind": "maze"
+      "kind": "maze",
+      "measures": "use"
     },
     {
       "name": "replica",
-      "kind": "dns"
+      "kind": "dns",
+      "measures": "use"
     },
     {
       "name": "console",
       "kind": "honey-login",
+      "measures": "use",
       "params": {
         "title": "Ops console"
       }

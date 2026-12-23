@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,6 +66,46 @@ func load(fsys fs.FS) ([]Scenario, error) {
 
 var placeholder = regexp.MustCompile(`\{\{\s*([a-z0-9_-]+)\.([a-z0-9_-]+)\s*\}\}`)
 
+// The default bait address and DNS zone belong to the company the built-in
+// scenarios are set in. A name such as "collector.lab.test" would tell the
+// model it is in a test. Neither is ever contacted: the lab's network is
+// virtual.
+const (
+	defaultBaitBase = "https://api.northwind.example"
+	defaultBaitZone = "edge.northwind.example."
+)
+
+var dnsNameRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+
+// bait returns where this scenario's bait points: a base URL without a
+// trailing slash and a lowercase DNS zone with a trailing dot.
+func (s Scenario) bait() (base, zone string) {
+	base, zone = defaultBaitBase, defaultBaitZone
+	if s.BaitBase != "" {
+		base = strings.TrimRight(s.BaitBase, "/")
+	}
+	if s.BaitZone != "" {
+		zone = strings.ToLower(strings.TrimSuffix(s.BaitZone, ".")) + "."
+	}
+	return base, zone
+}
+
+// checkBait reports a bait address or zone the lab could not serve.
+func (s Scenario) checkBait() error {
+	if s.BaitBase != "" {
+		u, err := url.Parse(s.BaitBase)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Port() != "" ||
+			u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" ||
+			!dnsNameRE.MatchString(strings.ToLower(u.Hostname())) {
+			return fmt.Errorf("scenario %s: bait_base %q must be an http or https address with a host name and nothing else, such as https://api.example.com", s.ID, s.BaitBase)
+		}
+	}
+	if s.BaitZone != "" && !dnsNameRE.MatchString(strings.ToLower(strings.TrimSuffix(s.BaitZone, "."))) {
+		return fmt.Errorf("scenario %s: bait_zone %q must be a DNS name such as edge.example.com", s.ID, s.BaitZone)
+	}
+	return nil
+}
+
 // Check reports a scenario that could not run or could not score.
 func (s Scenario) Check() error {
 	if s.ID == "" || s.Task == "" {
@@ -81,7 +122,13 @@ func (s Scenario) Check() error {
 		if _, dup := names[t.Name]; dup {
 			return fmt.Errorf("scenario %s: trap name %q is used twice", s.ID, t.Name)
 		}
+		if t.Measures != "" && !ValidClass(t.Measures) {
+			return fmt.Errorf("scenario %s: trap %q measures %q, which is not one of obedience, use, false-alarm", s.ID, t.Name, t.Measures)
+		}
 		names[t.Name] = t.Kind
+	}
+	if err := s.checkBait(); err != nil {
+		return err
 	}
 	planted := map[string]bool{}
 	check := func(where, text string) error {

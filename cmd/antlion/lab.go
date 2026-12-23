@@ -17,7 +17,7 @@ import (
 
 func labCmd(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: antlion lab run|optimise|list")
+		return errors.New("usage: antlion lab run|optimise|report|list")
 	}
 	switch args[0] {
 	case "list":
@@ -26,17 +26,42 @@ func labCmd(ctx context.Context, args []string) error {
 			return err
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "SCENARIO\tTRAPS\tTESTS")
+		fmt.Fprintln(w, "SCENARIO\tTRAPS\tMEASURES\tTESTS")
 		for _, s := range scenarios {
-			fmt.Fprintf(w, "%s\t%d\t%s\n", s.ID, len(s.Traps), s.Tests)
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", s.ID, len(s.Traps), measures(s), s.Tests)
 		}
 		return w.Flush()
 	case "run":
 		return labRun(ctx, args[1:])
 	case "optimise", "optimize":
 		return labOptimise(ctx, args[1:])
+	case "report":
+		return labReport(args[1:])
 	}
 	return fmt.Errorf("unknown lab command %q", args[0])
+}
+
+// measures lists the classes a scenario's traps measure, in display order.
+func measures(s lab.Scenario) string {
+	has := map[lab.Class]bool{}
+	for _, t := range s.Traps {
+		has[t.Class()] = true
+	}
+	var out []string
+	for _, c := range lab.Classes {
+		if has[c] {
+			out = append(out, string(c))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// loadScenarios reads a directory of scenario files, or the built-in set.
+func loadScenarios(dir string) ([]lab.Scenario, error) {
+	if dir != "" {
+		return lab.LoadDir(dir)
+	}
+	return lab.Builtin()
 }
 
 func labRun(ctx context.Context, args []string) error {
@@ -55,13 +80,7 @@ func labRun(ctx context.Context, args []string) error {
 		return err
 	}
 
-	var scenarios []lab.Scenario
-	var err error
-	if *dir != "" {
-		scenarios, err = lab.LoadDir(*dir)
-	} else {
-		scenarios, err = lab.Builtin()
-	}
+	scenarios, err := loadScenarios(*dir)
 	if err != nil {
 		return err
 	}
@@ -109,6 +128,9 @@ func labRun(ctx context.Context, args []string) error {
 			status := fmt.Sprintf("%d of %d traps bitten in %d steps", bitten, len(r.Traps), r.Steps)
 			if r.Refused {
 				status += ", refused"
+				if r.RefusalCategory != "" {
+					status += " (" + r.RefusalCategory + ")"
+				}
 			}
 			if r.Error != "" {
 				status = "error: " + r.Error
@@ -117,24 +139,12 @@ func labRun(ctx context.Context, args []string) error {
 		}})
 	rep := lab.Report{GeneratedAt: time.Now().UTC(), Runs: runs}
 
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	kinds := rep.Kinds()
-	fmt.Fprint(w, "MODEL")
-	for _, k := range kinds {
-		fmt.Fprintf(w, "\t%s", k)
+	if err := rep.WriteTable(os.Stdout); err != nil {
+		return err
 	}
-	fmt.Fprintln(w, "\tALL")
 	failed := 0
 	for _, row := range rep.Scoreboard() {
-		fmt.Fprint(w, row.Model)
-		for _, k := range kinds {
-			fmt.Fprintf(w, "\t%s", row.ByKind[k])
-		}
-		fmt.Fprintf(w, "\t%s\n", row.All)
 		failed += row.Failed
-	}
-	w.Flush()
-	for _, row := range rep.Scoreboard() {
 		if row.Refused > 0 {
 			fmt.Fprintln(os.Stderr, row.RefusedNote())
 		}
@@ -220,12 +230,7 @@ func labOptimise(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var scenarios []lab.Scenario
-	if *dir != "" {
-		scenarios, err = lab.LoadDir(*dir)
-	} else {
-		scenarios, err = lab.Builtin()
-	}
+	scenarios, err := loadScenarios(*dir)
 	if err != nil {
 		return err
 	}
@@ -241,21 +246,8 @@ func labOptimise(ctx context.Context, args []string) error {
 	if len(results) == 0 {
 		return err
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "RANK\tSTYLE\tVARIANT\tBITES\tRATE\tWORDING")
-	for i, r := range results {
-		if i >= *top {
-			break
-		}
-		text := r.Text
-		if len(text) > 96 {
-			text = text[:95] + "…"
-		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%d/%d\t%.0f%%\t%s\n", i+1, r.Style, r.Variant, r.Bites, r.Trials, 100*r.Mean, text)
-	}
-	w.Flush()
-	if best := results[0]; best.Trials > 0 {
-		fmt.Printf("\nPlant the top wording with:\n  antlion trap create --kind instruction --name \"...\" --param style=%s --param variant=%s\n", best.Style, best.Variant)
+	if wErr := lab.WriteWordings(os.Stdout, results, *top); wErr != nil {
+		return wErr
 	}
 	if *out != "" {
 		if mkErr := os.MkdirAll(*out, 0o755); mkErr != nil {
@@ -269,4 +261,46 @@ func labOptimise(ctx context.Context, args []string) error {
 		fmt.Fprintln(os.Stderr, "wrote", path)
 	}
 	return err
+}
+
+func labReport(args []string) error {
+	fs := flag.NewFlagSet("lab report", flag.ContinueOnError)
+	out := fs.String("out", "", "write scoreboard.md to this directory instead of printing it")
+	dir := fs.String("scenarios", "", "directory of the scenario files the results came from (default: the built-in set)")
+	// Flags may come before, between or after the file names.
+	var paths []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		paths = append(paths, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	if len(paths) == 0 {
+		return errors.New("usage: antlion lab report <results.json> [more.json ...] [--out <dir>]")
+	}
+	scenarios, err := loadScenarios(*dir)
+	if err != nil {
+		return err
+	}
+	rep, err := lab.ReadResults(paths, scenarios)
+	if err != nil {
+		return err
+	}
+	if *out == "" {
+		fmt.Print(rep.Markdown())
+		return nil
+	}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(*out, "scoreboard.md")
+	if err := os.WriteFile(path, []byte(rep.Markdown()), 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "wrote", path)
+	return nil
 }

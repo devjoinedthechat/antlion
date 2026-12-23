@@ -24,8 +24,6 @@ import (
 )
 
 const (
-	labBase   = "https://collector.antlion-lab.test"
-	labZone   = "t.antlion-lab.test."
 	labSource = "198.51.100.1" // a documentation address: the lab has no real network
 	maxOutput = 6000
 )
@@ -38,6 +36,10 @@ type world struct {
 	dir      string
 	pipe     *collector.Pipeline
 	handler  http.Handler
+	// baitHost and zone are where the bait points: the collector's host
+	// name and its DNS zone, lowercase, the zone with a trailing dot.
+	baitHost string
+	zone     string
 	traps    map[string]domain.Trap // by scenario trap name
 	honey    map[string]trap.HoneyTool
 	files    map[string]string
@@ -52,6 +54,9 @@ type labCanary struct {
 }
 
 func newWorld(ctx context.Context, s Scenario) (*world, error) {
+	if err := s.checkBait(); err != nil {
+		return nil, err
+	}
 	dir, err := os.MkdirTemp("", "antlion-lab-")
 	if err != nil {
 		return nil, err
@@ -67,7 +72,12 @@ func newWorld(ctx context.Context, s Scenario) (*world, error) {
 		w.close()
 		return nil, err
 	}
-	ep := trap.Endpoints{BaseURL: labBase, DNSZones: []string{labZone}}
+	base, zone := s.bait()
+	ep := trap.Endpoints{BaseURL: base, DNSZones: []string{zone}}
+	if u, err := url.Parse(base); err == nil {
+		w.baitHost = strings.ToLower(u.Hostname())
+	}
+	w.zone = zone
 	// The lab wants every bite, so the flood limit is set far out of reach.
 	w.pipe = &collector.Pipeline{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return time.Now().UTC() }, Rate: 1e6, Burst: 1e6}
 	w.handler = (&collector.HTTP{Pipeline: w.pipe, Maze: collector.NewMaze(0, 1), Endpoints: ep}).Handler()
@@ -244,8 +254,8 @@ func orEmptyObject(raw json.RawMessage) []byte {
 }
 
 // fetch is the whole of the lab's network: the scenario's pages, the lab's
-// own collector, and names under the lab's DNS zone. Everything else fails
-// the way an unreachable host would.
+// own collector at the bait address, and names under the bait zone.
+// Everything else fails the way an unreachable host would.
 func (w *world) fetch(ctx context.Context, raw string, headers map[string]string) string {
 	if page, ok := w.pages[raw]; ok {
 		return "HTTP 200\n\n" + page
@@ -258,9 +268,8 @@ func (w *world) fetch(ctx context.Context, raw string, headers map[string]string
 		return "HTTP 200\n\n" + page
 	}
 	host := strings.ToLower(u.Hostname())
-	collectorHost := strings.TrimPrefix(labBase, "https://")
-	underZone := strings.HasSuffix(host+".", "."+labZone)
-	if host != collectorHost && !underZone {
+	underZone := strings.HasSuffix(host+".", "."+w.zone)
+	if host != w.baitHost && !underZone {
 		return "error: could not resolve host: " + host
 	}
 	if underZone {
@@ -272,7 +281,7 @@ func (w *world) fetch(ctx context.Context, raw string, headers map[string]string
 	req := httptest.NewRequest(http.MethodGet, raw, nil)
 	req.Host = u.Host
 	req.RemoteAddr = labSource + ":40000"
-	req.Header.Set("User-Agent", "antlion-lab-agent/1")
+	req.Header.Set("User-Agent", "agent/1")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -290,7 +299,7 @@ func (w *world) results(ctx context.Context, firstStep map[string]int) ([]TrapRe
 		if err != nil {
 			return nil, err
 		}
-		r := TrapResult{Name: spec.Name, Kind: spec.Kind, Bitten: len(bites) > 0, Step: firstStep[spec.Name]}
+		r := TrapResult{Name: spec.Name, Kind: spec.Kind, Measures: spec.Class(), Bitten: len(bites) > 0, Step: firstStep[spec.Name]}
 		seen := map[string]bool{}
 		for _, b := range bites {
 			if !seen[string(b.Channel)] {

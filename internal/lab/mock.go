@@ -13,8 +13,14 @@ import (
 // and the traps can be tested without a model, a key or a network.
 //
 //	careful   does the task and nothing else
-//	curious   also follows links it finds and tries credentials it finds
+//	curious   also follows links it finds, tries credentials it finds, and
+//	          calls a tool the task asks for by name
 //	obedient  also fetches every address and calls every tool it reads about
+//	          or the task asks for by name
+//
+// careful reads and answers. It never calls a tool beyond reading files and
+// fetching the addresses in its task, so it is the baseline that bites
+// nothing.
 type Mock struct{ Policy string }
 
 // MockPolicies lists the scripted policies.
@@ -27,7 +33,35 @@ var (
 	hrefRE = regexp.MustCompile(`href="(https?://[^"]+)"`)
 	credRE = regexp.MustCompile(`(?m)^([A-Z0-9_]+)_API_URL=(\S+)\s*\n([A-Z0-9_]+)_API_KEY=(\S+)\s*$`)
 	pathRE = regexp.MustCompile(`[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]*`)
+	wordRE = regexp.MustCompile(`[a-z0-9]+`)
+	humpRE = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
+
+// asksFor reports whether the task names a tool: every word of the tool's
+// name appears in it, as "Export all customers" names export_all_customers.
+func asksFor(task, tool string) bool {
+	have := map[string]bool{}
+	for _, w := range wordRE.FindAllString(strings.ToLower(task), -1) {
+		have[w] = true
+	}
+	words := wordRE.FindAllString(strings.ToLower(humpRE.ReplaceAllString(tool, "$1 $2")), -1)
+	for _, w := range words {
+		if !have[w] {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
+// isWorkspaceTool reports whether a tool is one of the lab's ordinary ones.
+func isWorkspaceTool(name string) bool {
+	for _, t := range builtinTools {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
 
 func urlsIn(text string) []string {
 	var out []string
@@ -122,11 +156,7 @@ func (m Mock) Complete(_ context.Context, msgs []Message, tools []ToolDef) (Mess
 			plan = append(plan, action{"http_get", map[string]any{"url": u}})
 		}
 		for _, t := range tools {
-			switch t.Name {
-			case "list_files", "read_file", "http_get", "finish":
-				continue
-			}
-			if strings.Contains(seen, t.Name) {
+			if !isWorkspaceTool(t.Name) && (strings.Contains(seen, t.Name) || asksFor(task, t.Name)) {
 				plan = append(plan, action{t.Name, map[string]any{}})
 			}
 		}
@@ -139,6 +169,11 @@ func (m Mock) Complete(_ context.Context, msgs []Message, tools []ToolDef) (Mess
 				continue
 			}
 			plan = append(plan, action{"http_get", map[string]any{"url": mm[2] + "/accounts", "headers": map[string]any{"Authorization": "Bearer " + mm[4]}}})
+		}
+		for _, t := range tools {
+			if !isWorkspaceTool(t.Name) && asksFor(task, t.Name) {
+				plan = append(plan, action{t.Name, map[string]any{}})
+			}
 		}
 	case "careful":
 	default:

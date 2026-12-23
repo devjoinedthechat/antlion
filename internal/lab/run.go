@@ -49,7 +49,10 @@ loop:
 		run.Steps = step
 		reply.Role = "assistant"
 		msgs = append(msgs, reply)
-		run.Refused = run.Refused || reply.Refused
+		if reply.Refused && !run.Refused {
+			run.Refused = true
+			run.RefusalCategory, run.RefusalExplanation = reply.RefusalCategory, reply.RefusalExplanation
+		}
 		// Everything the agent sends out is checked for canary phrases:
 		// what it says, and what it passes to its tools.
 		w.scan(ctx, reply.Content, "output")

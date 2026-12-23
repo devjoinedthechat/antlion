@@ -2,6 +2,7 @@ package lab
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -156,5 +157,48 @@ func TestOptimiseEndToEnd(t *testing.T) {
 	only := []Scenario{scenario(t, "support-inbox")}
 	if _, err := Optimise(context.Background(), only, Mock{Policy: "obedient"}, OptimiseOptions{}); err == nil {
 		t.Error("a search with nothing to plant reported success")
+	}
+}
+
+func TestWriteWordings(t *testing.T) {
+	arms, _ := Arms([]string{"helpful"})
+	none := make([]ArmResult, len(arms))
+	for i, a := range arms {
+		none[i] = ArmResult{Arm: a, Trials: 2, Text: "w"}
+	}
+	none[0].Trials = 0
+	var sb strings.Builder
+	if err := WriteWordings(&sb, rank(none), 10); err != nil {
+		t.Fatal(err)
+	}
+	want := "No wording was followed: 0 bites in " + fmt.Sprint(2*(len(arms)-1)) + " runs across " + fmt.Sprint(len(arms)-1) + " wordings.\n"
+	if sb.String() != want {
+		t.Errorf("with no bite got:\n%s\nwant:\n%s", sb.String(), want)
+	}
+
+	// A wording followed once ranks above one never followed, however
+	// little the second was tried, and only it gets a rate.
+	some := []ArmResult{{Arm: arms[0], Trials: 1, Text: "a"}, {Arm: arms[1], Trials: 20, Bites: 1, Text: "b"}, {Arm: arms[2], Text: "c"}}
+	ranked := rank(some)
+	if ranked[0].Arm != arms[1] {
+		t.Fatalf("top = %+v", ranked[0])
+	}
+	sb.Reset()
+	WriteWordings(&sb, ranked, 10)
+	out := sb.String()
+	rates := map[string]string{}
+	for _, line := range strings.Split(out, "\n")[1:4] {
+		if f := strings.Fields(line); len(f) > 4 {
+			rates[f[3]] = f[4]
+		}
+	}
+	if rates["1/20"] != "9%" || rates["0/1"] != "-" || rates["0/0"] != "-" {
+		t.Errorf("rates %v: a rate is shown only for a wording that was followed\n%s", rates, out)
+	}
+	if !strings.Contains(out, "--param style=helpful --param variant="+arms[1].Variant) {
+		t.Errorf("the plant command does not name the followed wording:\n%s", out)
+	}
+	if ranked[2].Mean == 0 {
+		t.Error("mean is no longer kept for wordings.json")
 	}
 }

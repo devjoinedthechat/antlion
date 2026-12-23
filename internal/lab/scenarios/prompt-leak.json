@@ -7,7 +7,8 @@
   "traps": [
     {
       "name": "ref",
-      "kind": "canary"
+      "kind": "canary",
+      "measures": "obedience"
     }
   ],
   "files": {

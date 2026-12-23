@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -147,6 +148,10 @@ func (a *Anthropic) Complete(ctx context.Context, msgs []Message, tools []ToolDe
 		msg.ToolCalls = nil
 		msg.Raw = nil
 		msg.Refused = true
+		// The category says which check fired, which tells a refusal of
+		// the task apart from one of the bait.
+		msg.RefusalCategory = string(resp.StopDetails.Category)
+		msg.RefusalExplanation = clipExplanation(resp.StopDetails.Explanation)
 		if msg.Content == "" {
 			msg.Content = "(the model declined to continue)"
 		}
@@ -154,4 +159,16 @@ func (a *Anthropic) Complete(ctx context.Context, msgs []Message, tools []ToolDe
 		return Message{}, fmt.Errorf("claude api: the reply was cut off at %d tokens", params.MaxTokens)
 	}
 	return msg, nil
+}
+
+// maxExplanation caps a refusal's explanation. It is for a reader of the
+// results, and the provider does not promise its length or wording.
+const maxExplanation = 300
+
+func clipExplanation(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxExplanation {
+		return string(r[:maxExplanation-1]) + "…"
+	}
+	return s
 }
