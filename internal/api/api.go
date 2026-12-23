@@ -61,6 +61,46 @@ type Service struct {
 	Client    *http.Client
 	Now       func() time.Time
 	Log       *slog.Logger
+	// Drops reports touches the flood limit discarded. Nil reports none.
+	Drops DropCounter
+}
+
+// DropCounter is the part of the collector that counts dropped touches.
+type DropCounter interface {
+	DroppedByTrap() map[string]int64
+}
+
+// ListTraps lists a project's traps with their totals, including the
+// touches the flood limit dropped since the server started.
+func (s *Service) ListTraps(ctx context.Context, projectID string) ([]domain.TrapSummary, error) {
+	traps, err := s.Store.ListTraps(ctx, projectID)
+	if err != nil || s.Drops == nil {
+		return traps, err
+	}
+	dropped := s.Drops.DroppedByTrap()
+	for i := range traps {
+		traps[i].Dropped = dropped[traps[i].ID]
+	}
+	return traps, nil
+}
+
+// Dropped is how many touches of one trap the flood limit discarded since
+// the server started.
+func (s *Service) Dropped(trapID string) int64 {
+	if s.Drops == nil {
+		return 0
+	}
+	return s.Drops.DroppedByTrap()[trapID]
+}
+
+// RotateKey gives a project a new API key and returns it. The old key and
+// every dashboard session signed in with it stop working at once.
+func RotateKey(ctx context.Context, s store.Store, projectID string) (string, error) {
+	key := NewKey()
+	if err := s.SetProjectKeyHash(ctx, projectID, HashKey(key)); err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 // TrapInput is the request to create a trap.
@@ -140,7 +180,7 @@ func (s *Service) TestSink(ctx context.Context, projectID, sinkID string) error 
 	now := s.Now()
 	t := domain.Trap{ID: "trp_test", Name: "test alert", Kind: domain.KindInstruction, Note: "Sent from antlion to check this sink."}
 	b := domain.Bite{ID: "bit_test", TrapID: t.ID, ProjectID: projectID, At: now, Channel: domain.ChannelHTTP, SourceIP: "192.0.2.1", Client: "curl", UserAgent: "curl/8", Method: "GET", Path: "/t/test"}
-	payload, err := alert.Build("alr_test", t, b)
+	payload, err := alert.Build("alr_test", t, b, 0)
 	if err != nil {
 		return err
 	}
@@ -217,7 +257,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 }
 
 func (s *Service) listTraps(w http.ResponseWriter, r *http.Request, p domain.Project) {
-	traps, err := s.Store.ListTraps(r.Context(), p.ID)
+	traps, err := s.ListTraps(r.Context(), p.ID)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -253,7 +293,7 @@ func (s *Service) getTrap(w http.ResponseWriter, r *http.Request, p domain.Proje
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"trap": t, "artifact": art})
+	writeJSON(w, 200, map[string]any{"trap": t, "artifact": art, "dropped": s.Dropped(t.ID)})
 }
 
 func (s *Service) disableTrap(w http.ResponseWriter, r *http.Request, p domain.Project) {

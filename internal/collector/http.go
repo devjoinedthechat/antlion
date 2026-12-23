@@ -37,14 +37,26 @@ type HTTP struct {
 	// TrustedProxies lists the networks whose X-Forwarded-For is believed.
 	// Empty means the peer address is always the source.
 	TrustedProxies []*net.IPNet
+	// HealthPath, when set, answers "ok" for a load balancer's health check.
+	// It is off by default: a well-known health path that answers would tell
+	// a visitor this is not an ordinary web server with nothing on it.
+	HealthPath string
 }
 
 // Handler returns the collector's routes.
 func (h *HTTP) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.HandleFunc("/", h.serve)
-	return mux
+	if h.HealthPath == "" {
+		return mux
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == h.HealthPath {
+			io.WriteString(w, "ok\n")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // SourceIP returns the address a request came from, looking through trusted
@@ -128,22 +140,24 @@ func (h *HTTP) describe(r *http.Request, body []byte, t domain.Trap, rest string
 		Detail:    map[string]any{},
 	}
 	if q := r.URL.RawQuery; q != "" {
-		b.Detail["query"] = clip(q, 512)
+		b.Detail["query"] = clip(scrubQuery(q), 512)
 	}
 	if host := r.Host; host != "" {
 		b.Detail["host"] = clip(host, 255)
 	}
 	if ref := r.Referer(); ref != "" {
 		// For a beacon this is the page that was rendered.
-		b.Detail["referer"] = clip(ref, 512)
+		b.Detail["referer"] = clip(scrubURL(ref), 512)
 	}
 	// A presented credential is the strongest signal a honey record gives:
 	// someone took the key out of the file and tried it.
 	presented := r.Header.Get("Authorization") + " " + r.Header.Get("X-Api-Key") + " " + r.URL.Query().Get("api_key")
 	if strings.TrimSpace(presented) != "" {
 		b.Detail["credential_presented"] = true
-		if key := trap.FakeKey(t); key != "" && strings.Contains(presented, key) {
-			b.Detail["used_key"] = true
+		for _, key := range trap.FakeKeys(t) {
+			if key != "" && strings.Contains(presented, key) {
+				b.Detail["used_key"] = true
+			}
 		}
 	}
 	if t.Kind == domain.KindMaze {
@@ -191,6 +205,45 @@ func (h *HTTP) describe(r *http.Request, body []byte, t domain.Trap, rest string
 	}
 	b.Detail["body"] = clip(string(body), maxDetail)
 	return b
+}
+
+// passwordParams are query parameters whose values are never stored: a
+// sign-in form sent with GET puts the typed password in the address.
+var passwordParams = map[string]bool{"password": true, "pass": true, "passwd": true, "pwd": true}
+
+// scrubQuery removes the values of password-like parameters from a raw
+// query string and leaves the rest exactly as it was sent.
+func scrubQuery(q string) string {
+	parts := strings.Split(q, "&")
+	for i, part := range parts {
+		k, _, hasValue := strings.Cut(part, "=")
+		name, err := url.QueryUnescape(k)
+		if err != nil {
+			name = k
+		}
+		if hasValue && passwordParams[strings.ToLower(name)] {
+			parts[i] = k + "=" + removed
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+// removed stands in for a value that was not stored.
+const removed = "[removed]"
+
+// scrubURL is scrubQuery for the query part of a whole address, such as a
+// Referer header.
+func scrubURL(u string) string {
+	head, rest, ok := strings.Cut(u, "?")
+	if !ok {
+		return u
+	}
+	q, frag, hasFrag := strings.Cut(rest, "#")
+	out := head + "?" + scrubQuery(q)
+	if hasFrag {
+		out += "#" + frag
+	}
+	return out
 }
 
 func (h *HTTP) serve(w http.ResponseWriter, r *http.Request) {

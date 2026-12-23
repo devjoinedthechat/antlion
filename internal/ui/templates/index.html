@@ -18,6 +18,7 @@
   <div class="stat"><div class="v{{if .Bites24}} hot{{end}}">{{.Bites24}}</div><div class="l">Bites, last 24 hours</div></div>
   <div class="stat"><div class="v">{{if .LastBite}}{{agoShort (deref .LastBite)}}{{else}}Never{{end}}</div><div class="l">Since the last bite</div></div>
 </div>
+{{if .Dropped}}<p class="muted" style="margin-top:14px">{{.Dropped}} {{if eq .Dropped 1}}touch was{{else}}touches were{{end}} over the flood limit and not recorded since the server started.</p>{{end}}
 <div class="h2row"><h2>Bites, last 14 days</h2><span class="muted num">{{.Total14}} in total</span></div>
 <div class="panel chart">
   <svg viewBox="0 0 1000 112" role="img" aria-label="Bites per day over the last 14 days, {{.Total14}} in total">

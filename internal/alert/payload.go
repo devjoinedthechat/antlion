@@ -16,6 +16,9 @@ type Payload struct {
 	Summary string      `json:"summary"`
 	Trap    TrapRef     `json:"trap"`
 	Bite    domain.Bite `json:"bite"`
+	// Suppressed is how many alerts for this trap the per-trap limit held
+	// back since the last one that went out.
+	Suppressed int `json:"suppressed"`
 }
 
 // TrapRef is the part of a trap an alert carries. The token is left out: an
@@ -27,19 +30,29 @@ type TrapRef struct {
 	Note string      `json:"note,omitempty"`
 }
 
-// Build returns the payload for one bite.
-func Build(alertID string, t domain.Trap, b domain.Bite) ([]byte, error) {
+// Build returns the payload for one bite. Every written form of the trap's
+// token is taken out of it first; the stored bite keeps everything.
+// suppressed is the number of alerts for the trap held back since the last
+// one sent.
+func Build(alertID string, t domain.Trap, b domain.Bite, suppressed int) ([]byte, error) {
+	r := newRedactor(t.Token)
+	b = r.bite(b)
 	return json.Marshal(Payload{
-		Version: 1,
-		ID:      alertID,
-		Summary: Summary(t, b),
-		Trap:    TrapRef{ID: t.ID, Name: t.Name, Kind: t.Kind, Note: t.Note},
-		Bite:    b,
+		Version:    1,
+		ID:         alertID,
+		Summary:    r.text(Summary(t, b)),
+		Trap:       TrapRef{ID: t.ID, Name: r.text(t.Name), Kind: t.Kind, Note: r.text(t.Note)},
+		Bite:       b,
+		Suppressed: suppressed,
 	})
 }
 
-// Summary says what happened in one sentence.
+// Summary says what happened in one sentence, on one line.
 func Summary(t domain.Trap, b domain.Bite) string {
+	return oneLine(summary(t, b))
+}
+
+func summary(t domain.Trap, b domain.Bite) string {
 	from := ""
 	if b.SourceIP != "" {
 		from = " from " + b.SourceIP

@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"embed"
@@ -240,25 +241,30 @@ func (u *UI) Handler() http.Handler {
 	})
 }
 
-func (u *UI) sign(projectID string, exp int64) string {
+// sign makes a session cookie value. The MAC covers the project's key hash
+// too, so replacing the key (antlion key rotate) ends every session signed in
+// with the old one, even on a server that is already running.
+func (u *UI) sign(p domain.Project, exp int64) string {
 	mac := hmac.New(sha256.New, u.CookieKey)
-	fmt.Fprintf(mac, "%s.%d", projectID, exp)
-	return fmt.Sprintf("%s.%d.%s", projectID, exp, hex.EncodeToString(mac.Sum(nil)))
+	fmt.Fprintf(mac, "%s.%d.%s", p.ID, exp, p.KeyHash)
+	return fmt.Sprintf("%s.%d.%s", p.ID, exp, hex.EncodeToString(mac.Sum(nil)))
 }
 
-func (u *UI) verify(value string) (projectID string, ok bool) {
+// verify returns the project a session cookie belongs to.
+func (u *UI) verify(ctx context.Context, value string) (domain.Project, bool) {
 	parts := strings.Split(value, ".")
 	if len(parts) != 3 {
-		return "", false
+		return domain.Project{}, false
 	}
 	exp, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil || u.Service.Now().Unix() > exp {
-		return "", false
+		return domain.Project{}, false
 	}
-	if !hmac.Equal([]byte(u.sign(parts[0], exp)), []byte(value)) {
-		return "", false
+	p, err := u.Service.Store.ProjectByID(ctx, parts[0])
+	if err != nil || !hmac.Equal([]byte(u.sign(p, exp)), []byte(value)) {
+		return domain.Project{}, false
 	}
-	return parts[0], true
+	return p, true
 }
 
 type page struct {
@@ -310,6 +316,9 @@ type overviewView struct {
 	Total14  int
 	LastBite *time.Time
 	Days     []dayBar
+	// Dropped is the touches the flood limit discarded since the server
+	// started, across all traps.
+	Dropped int64
 }
 
 func (u *UI) render(w http.ResponseWriter, r *http.Request, name string, code int, p page) {
@@ -343,13 +352,10 @@ type sessionHandler func(w http.ResponseWriter, r *http.Request, p domain.Projec
 
 func (u *UI) session(next sessionHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err == nil {
-			if id, ok := u.verify(c.Value); ok {
-				if p, err := u.Service.Store.ProjectByID(r.Context(), id); err == nil {
-					next(w, r, p)
-					return
-				}
+		if c, err := r.Cookie(cookieName); err == nil {
+			if p, ok := u.verify(r.Context(), c.Value); ok {
+				next(w, r, p)
+				return
 			}
 		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -373,7 +379,7 @@ func (u *UI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exp := u.Service.Now().Add(sessionTTL)
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: u.sign(p.ID, exp.Unix()), Path: "/", Expires: exp,
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: u.sign(p, exp.Unix()), Path: "/", Expires: exp,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -385,7 +391,7 @@ func (u *UI) logout(w http.ResponseWriter, r *http.Request) {
 
 // rows loads bites with the names of their traps.
 func (u *UI) rows(r *http.Request, p domain.Project, f store.BiteFilter) ([]biteRow, []domain.TrapSummary, error) {
-	traps, err := u.Service.Store.ListTraps(r.Context(), p.ID)
+	traps, err := u.Service.ListTraps(r.Context(), p.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -424,6 +430,7 @@ func buildOverview(traps []domain.TrapSummary, perDay map[time.Time]int, bites24
 		if t.Bites > 0 {
 			o.Touched++
 		}
+		o.Dropped += t.Dropped
 		if t.LastBite != nil && (o.LastBite == nil || t.LastBite.After(*o.LastBite)) {
 			last := *t.LastBite
 			o.LastBite = &last

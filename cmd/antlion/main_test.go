@@ -164,6 +164,9 @@ func TestServeRejectsBadFlags(t *testing.T) {
 		"bad public url":    {"--public-url", "ftp://x"},
 		"bad proxy network": {"--trusted-proxies", "10.0.0.0/99"},
 		"bad dns-a":         {"--dns", "127.0.0.1:0", "--dns-zone", "t.example.test", "--dns-a", "not-an-ip"},
+		"negative bites":    {"--max-bites-per-trap", "-1"},
+		"no alerts at all":  {"--max-alerts-per-trap", "0"},
+		"health not a path": {"--collector-health-path", "healthz"},
 	}
 	for name, flags := range cases {
 		args := append([]string{"serve", "--db", db, "--collector", "127.0.0.1:0", "--manage", "127.0.0.1:0"}, flags...)

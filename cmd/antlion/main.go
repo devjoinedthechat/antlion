@@ -20,7 +20,8 @@ Usage:
   antlion bites                 list bites, or --follow them live
   antlion sink add|list|rm|test alert destinations
   antlion mcp --tool FILE       serve honey tools to an agent over MCP
-  antlion lab run|optimise|report|list  score traps against models, find wordings a model follows
+  antlion lab COMMAND           score traps against models: run, report, optimise, list
+  antlion key rotate            replace the API key and end dashboard sessions
   antlion version
 
 Run "antlion <command> -h" for the flags of a command.
@@ -54,6 +55,8 @@ func run(ctx context.Context, args []string) error {
 		return mcpCmd(ctx, args[1:])
 	case "lab":
 		return labCmd(ctx, args[1:])
+	case "key":
+		return keyCmd(ctx, args[1:])
 	case "version", "--version", "-v":
 		fmt.Println("antlion", version)
 		return nil

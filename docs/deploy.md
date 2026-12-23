@@ -10,7 +10,7 @@ antlion serve \
   --public-url https://c.example.com
 ```
 
-Most flags can also be set through an environment variable: `ANTLION_DB`, `ANTLION_COLLECTOR`, `ANTLION_MANAGE`, `ANTLION_PUBLIC_URL`, `ANTLION_DNS`, `ANTLION_DNS_ZONE`, `ANTLION_DNS_A`, `ANTLION_DNS_AAAA`, `ANTLION_DNS_NS`, `ANTLION_TRUSTED_PROXIES`, and `ANTLION_BLOCK_PRIVATE_SINKS=1`.
+Most flags can also be set through an environment variable: `ANTLION_DB`, `ANTLION_COLLECTOR`, `ANTLION_MANAGE`, `ANTLION_PUBLIC_URL`, `ANTLION_DNS`, `ANTLION_DNS_ZONE`, `ANTLION_DNS_A`, `ANTLION_DNS_AAAA`, `ANTLION_DNS_NS`, `ANTLION_TRUSTED_PROXIES`, `ANTLION_MAX_BITES_PER_TRAP`, `ANTLION_KEEP_ALERTS_DAYS`, `ANTLION_MAX_ALERTS_PER_TRAP`, `ANTLION_COLLECTOR_HEALTH_PATH`, and `ANTLION_BLOCK_PRIVATE_SINKS=1`.
 
 ## Two listeners
 
@@ -67,13 +67,44 @@ Port 53 needs root or the `CAP_NET_BIND_SERVICE` capability on Linux.
 
 ## Alert destinations
 
-Set `--block-private-sinks` when people you don't fully trust can add destinations. antlion then refuses to send alerts to loopback, private and link-local addresses. Redirects are never followed.
+Set `--block-private-sinks` when people you don't fully trust can add destinations. antlion then sends alerts only to public addresses. It refuses:
+
+| Addresses | Examples |
+|---|---|
+| loopback, private and link-local | `127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, `fd00::/8`, `fe80::/10` |
+| shared and reserved IPv4 | `0.0.0.0/8`, `100.64.0.0/10`, `198.18.0.0/15`, `240.0.0.0/4` |
+| multicast | `224.0.0.0/4`, `ff00::/8` |
+| IPv6 that carries one of the above | `::ffff:10.0.0.1`, NAT64 `64:ff9b::a00:1`, 6to4 `2002:a00:1::` |
+
+The check runs on the address antlion connects to, after the host name is resolved, so a public name that points at a private address is refused too. Redirects are never followed.
+
+An alert never carries the trap's token, in any form: where a path, host name, query or body held it, the alert shows `[token]`. The dashboard and the API keep the full record.
 
 ## The API key
 
-The key is printed once, on the first start with an empty database. Only its SHA-256 hash is stored.
+The key is printed once, on the first start with an empty database, when the server runs in a terminal. Under a service manager stderr goes to a log, so the key is not printed there: run `antlion key rotate` once to get one. Only its SHA-256 hash is stored.
 
 The dashboard session cookie is signed with a key kept in the database, so sessions survive a restart. Sessions last seven days.
+
+To replace the key, for example when it may have leaked:
+
+```sh
+antlion key rotate --db /var/lib/antlion/antlion.db
+```
+
+It prints the new key once. The old key stops working at once, and every dashboard session signed in with it ends. It works on the database file, so the server can keep running.
+
+## What is kept
+
+| Data | Kept | Flag |
+|---|---|---|
+| Bites | the newest 10,000 of each trap | `--max-bites-per-trap`, 0 keeps all |
+| Alerts delivered or given up on | 30 days | `--keep-alerts-days`, 0 keeps all |
+| Alerts still being delivered | until delivered or given up on | |
+
+The server deletes what is past these limits when it starts and every five minutes after. It deletes in small batches, so bites arriving meanwhile are recorded as usual.
+
+The flood limit's counts of dropped touches are kept in memory and start again from zero after a restart.
 
 ## Backups
 
@@ -85,4 +116,12 @@ sqlite3 /var/lib/antlion/antlion.db ".backup '/backups/antlion.db'"
 
 ## Health
 
-`GET /healthz` on the collector answers `ok`.
+`GET /healthz` on the management listener answers `ok` when the database answers, and `503` when it does not. It needs no key.
+
+The collector has no health path by default: `/healthz` there answers like any missing page, so a visitor cannot tell the collector from an empty web server. If a load balancer in front of the collector must check it, choose a path of your own:
+
+```sh
+antlion serve --collector-health-path /lb-check-7f2 ...
+```
+
+That path then answers `ok`. Anyone who learns it can tell the server apart, so pick one that is not easy to guess.

@@ -69,7 +69,7 @@ func TestSummary(t *testing.T) {
 
 func TestPayloadLeavesTheTokenOut(t *testing.T) {
 	tr := domain.Trap{ID: "trp_1", Name: "n", Kind: domain.KindDNS, Token: "abcdefghijklmnopqrstuvwxyz"}
-	body, err := Build("alr_1", tr, domain.Bite{ID: "bit_1", Channel: domain.ChannelHTTP, Path: "/login"})
+	body, err := Build("alr_1", tr, domain.Bite{ID: "bit_1", Channel: domain.ChannelHTTP, Path: "/login"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func (h *harness) queue(t *testing.T, sink domain.Sink) {
 	tr := domain.Trap{ID: "trp_1", Name: "n", Kind: domain.KindDNS}
 	b := domain.Bite{ID: domain.NewID("bit"), TrapID: "trp_1", ProjectID: "prj_1", At: h.now, Channel: domain.ChannelHTTP, SourceIP: "192.0.2.1"}
 	id := domain.NewID("alr")
-	payload, _ := Build(id, tr, b)
+	payload, _ := Build(id, tr, b, 0)
 	if err := h.store.RecordBite(ctx, b, []domain.Alert{{ID: id, ProjectID: "prj_1", SinkID: sink.ID, BiteID: b.ID, Payload: payload, NextAt: h.now}}); err != nil {
 		t.Fatal(err)
 	}

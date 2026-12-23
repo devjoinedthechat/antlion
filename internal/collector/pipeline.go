@@ -27,18 +27,26 @@ type Pipeline struct {
 
 	// Rate and Burst bound how many bites one trap may record. A trap under
 	// a flood keeps its first bites and drops the rest, so one noisy source
-	// cannot fill the disk. Defaults: 2 a second, burst 30.
+	// cannot flood the database. Defaults: 2 a second, burst 30.
 	Rate  float64
 	Burst float64
 	// AlertEvery is the shortest gap between two alerts for the same trap
-	// and source. Bites in between are stored without an alert. Default 1m.
+	// and source, unless the second one is more serious (see Level). Bites
+	// in between are stored without an alert. Default 1m.
 	AlertEvery time.Duration
+	// MaxAlertsPerTrap caps the alerts one trap sends in one AlertEvery,
+	// whatever the source. A caller chooses its own session name, so the
+	// per-source rule alone would let it send an alert with every new name.
+	// Alerts held back are counted in the next one that goes out. Default 10.
+	MaxAlertsPerTrap int
 
-	mu       sync.Mutex
-	buckets  map[string]*bucket
-	alerted  map[string]time.Time
-	dropped  atomic.Int64
-	recorded atomic.Int64
+	mu        sync.Mutex
+	buckets   map[string]*bucket
+	alerted   map[string]sent
+	trapAlert map[string]*trapAlerts
+	drops     map[string]*drops
+	dropped   atomic.Int64
+	recorded  atomic.Int64
 }
 
 type bucket struct {
@@ -46,8 +54,41 @@ type bucket struct {
 	last   time.Time
 }
 
+// sent is the last alert for one trap and source.
+type sent struct {
+	at    time.Time
+	level int
+}
+
+// trapAlerts counts one trap's alerts in the current window.
+type trapAlerts struct {
+	start      time.Time
+	sent       int
+	suppressed int
+}
+
+// drops counts one trap's bites lost to the flood limit.
+type drops struct {
+	total     int64
+	sinceLog  int64
+	loggedAt  time.Time
+	hasLogged bool
+}
+
 // Dropped is the number of bites discarded by the rate limit since start.
 func (p *Pipeline) Dropped() int64 { return p.dropped.Load() }
+
+// DroppedByTrap is the number of bites the rate limit discarded since start,
+// by trap ID. Traps that lost none are absent.
+func (p *Pipeline) DroppedByTrap() map[string]int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string]int64, len(p.drops))
+	for id, d := range p.drops {
+		out[id] = d.total
+	}
+	return out
+}
 
 // Recorded is the number of bites stored since start.
 func (p *Pipeline) Recorded() int64 { return p.recorded.Load() }
@@ -82,29 +123,99 @@ func (p *Pipeline) allow(trapID string, now time.Time) bool {
 	return true
 }
 
-func (p *Pipeline) shouldAlert(trapID, source string, now time.Time) bool {
+// noteDrop counts a bite the flood limit discarded and, at most once a
+// minute per trap, says so in the log. A drop is otherwise invisible.
+func (p *Pipeline) noteDrop(t domain.Trap, now time.Time) {
+	p.dropped.Add(1)
+	p.mu.Lock()
+	if p.drops == nil {
+		p.drops = map[string]*drops{}
+	}
+	d := p.drops[t.ID]
+	if d == nil {
+		d = &drops{}
+		p.drops[t.ID] = d
+	}
+	d.total++
+	d.sinceLog++
+	logNow := !d.hasLogged || now.Sub(d.loggedAt) >= time.Minute
+	var n, total int64
+	if logNow {
+		n, total = d.sinceLog, d.total
+		d.sinceLog, d.loggedAt, d.hasLogged = 0, now, true
+	}
+	p.mu.Unlock()
+	if logNow {
+		p.Log.Warn("flood limit: bites dropped", "trap", t.ID, "name", t.Name, "dropped", n, "dropped_since_start", total)
+	}
+}
+
+// Level says how serious a bite is. A more serious bite from the same
+// source is alerted even inside the quiet minute, so "fetched the sign-in
+// page" is never the only alert when the planted password follows.
+func Level(b domain.Bite) int {
+	switch {
+	case b.Channel == domain.ChannelTool, b.Channel == domain.ChannelLeak,
+		b.Detail["used_key"] == true, b.Detail["used_password"] == true:
+		return 2
+	case b.Detail["login_attempt"] == true:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// shouldAlert decides whether a bite sends an alert. It returns how many
+// alerts for the trap were held back since the last one sent.
+func (p *Pipeline) shouldAlert(trapID, source string, level int, now time.Time) (ok bool, suppressed int) {
 	every := p.AlertEvery
 	if every <= 0 {
 		every = time.Minute
+	}
+	ceiling := p.MaxAlertsPerTrap
+	if ceiling <= 0 {
+		ceiling = 10
 	}
 	key := trapID + "|" + source
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.alerted == nil {
-		p.alerted = map[string]time.Time{}
+		p.alerted = map[string]sent{}
+		p.trapAlert = map[string]*trapAlerts{}
 	}
-	if last, ok := p.alerted[key]; ok && now.Sub(last) < every {
-		return false
+	if last, ok := p.alerted[key]; ok && now.Sub(last.at) < every && level <= last.level {
+		return false, 0
 	}
 	if len(p.alerted) > 20000 {
-		for k, t := range p.alerted {
-			if now.Sub(t) >= every {
+		for k, s := range p.alerted {
+			if now.Sub(s.at) >= every {
 				delete(p.alerted, k)
 			}
 		}
 	}
-	p.alerted[key] = now
-	return true
+	// The source counts as alerted even when the ceiling holds the alert
+	// back, so one source adds at most one to the held-back count a minute.
+	p.alerted[key] = sent{at: now, level: level}
+
+	ta := p.trapAlert[trapID]
+	if ta == nil || now.Sub(ta.start) >= every {
+		held := 0
+		if ta != nil {
+			held = ta.suppressed
+		}
+		ta = &trapAlerts{start: now, suppressed: held}
+		p.trapAlert[trapID] = ta
+	}
+	if ta.sent >= ceiling {
+		ta.suppressed++
+		if ta.suppressed == 1 {
+			p.Log.Warn("alert limit: holding alerts back", "trap", trapID, "limit_per_window", ceiling, "window", every.String())
+		}
+		return false, 0
+	}
+	ta.sent++
+	suppressed, ta.suppressed = ta.suppressed, 0
+	return true, suppressed
 }
 
 // Bite records one touch of the trap that owns tok. The caller fills in what
@@ -116,7 +227,9 @@ func (p *Pipeline) Bite(ctx context.Context, tok string, b domain.Bite) (trap do
 
 // BiteFunc is Bite for a caller that needs to see the trap before it can
 // describe the touch, such as telling a maze page from an ordinary fetch.
-// tok may be in any written form.
+// tok may be in any written form. describe is called for every touch of a
+// live trap, including one the flood limit then drops, so a caller that
+// answers from the description answers the same either way.
 func (p *Pipeline) BiteFunc(ctx context.Context, tok string, describe func(domain.Trap) domain.Bite) (trap domain.Trap, recorded bool, err error) {
 	tok, ok := token.Parse(tok)
 	if !ok {
@@ -132,13 +245,13 @@ func (p *Pipeline) BiteFunc(ctx context.Context, tok string, describe func(domai
 	if trap.DisabledAt != nil {
 		return trap, false, ErrUnknownToken
 	}
+	b := describe(trap)
 	now := p.Now()
 	if !p.allow(trap.ID, now) {
-		p.dropped.Add(1)
+		p.noteDrop(trap, now)
 		return trap, false, nil
 	}
 
-	b := describe(trap)
 	b.ID = domain.NewID("bit")
 	b.TrapID = trap.ID
 	b.ProjectID = trap.ProjectID
@@ -152,14 +265,14 @@ func (p *Pipeline) BiteFunc(ctx context.Context, tok string, describe func(domai
 	if b.Channel == domain.ChannelTool || b.Channel == domain.ChannelLeak {
 		source = string(b.Channel) + ":" + b.Session
 	}
-	if p.shouldAlert(trap.ID, source, now) {
+	if send, suppressed := p.shouldAlert(trap.ID, source, Level(b), now); send {
 		sinks, err := p.Store.ListSinks(ctx, trap.ProjectID)
 		if err != nil {
 			return trap, false, err
 		}
 		for _, s := range sinks {
 			id := domain.NewID("alr")
-			payload, err := alert.Build(id, trap, b)
+			payload, err := alert.Build(id, trap, b, suppressed)
 			if err != nil {
 				return trap, false, err
 			}

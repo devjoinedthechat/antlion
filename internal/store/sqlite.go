@@ -112,6 +112,7 @@ func OpenSQLite(path string) (*SQLite, error) {
 // change to an existing table is added here and never edited afterwards.
 var migrations = []string{
 	`ALTER TABLE traps ADD COLUMN location TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX IF NOT EXISTS alerts_done ON alerts(done_at) WHERE done_at IS NOT NULL`,
 }
 
 func migrate(db *sql.DB) error {
@@ -188,6 +189,36 @@ func (s *SQLite) CountProjects(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n)
 	return n, err
+}
+
+func (s *SQLite) Projects(ctx context.Context) ([]domain.Project, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,key_hash,created_at FROM projects ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Project
+	for rows.Next() {
+		var p domain.Project
+		var created int64
+		if err := rows.Scan(&p.ID, &p.Name, &p.KeyHash, &created); err != nil {
+			return nil, err
+		}
+		p.CreatedAt = fromMS(created)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) SetProjectKeyHash(ctx context.Context, id, keyHash string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET key_hash=? WHERE id=?`, keyHash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *SQLite) CreateTrap(ctx context.Context, t domain.Trap) error {
@@ -460,4 +491,98 @@ func (s *SQLite) Meta(ctx context.Context, key string) (string, error) {
 func (s *SQLite) SetMeta(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
+}
+
+// pruneBatch is how many rows one pruning transaction deletes. Small
+// batches keep the write lock short, so a bite arriving meanwhile waits
+// milliseconds, well inside the busy timeout.
+var pruneBatch = 2000
+
+func (s *SQLite) Prune(ctx context.Context, r Retention, now time.Time) (Pruned, error) {
+	var out Pruned
+	if r.MaxBitesPerTrap > 0 {
+		rows, err := s.db.QueryContext(ctx, `SELECT trap_id FROM bites GROUP BY trap_id HAVING COUNT(*) > ?`, r.MaxBitesPerTrap)
+		if err != nil {
+			return out, err
+		}
+		var over []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return out, err
+			}
+			over = append(over, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
+		for _, id := range over {
+			n, err := s.pruneTrap(ctx, id, r.MaxBitesPerTrap)
+			out.Bites += n
+			if err != nil {
+				return out, err
+			}
+		}
+	}
+	if r.KeepAlerts > 0 {
+		before := ms(now.Add(-r.KeepAlerts))
+		n, err := s.deleteInBatches(ctx, func(tx *sql.Tx) (sql.Result, error) {
+			return tx.ExecContext(ctx, `DELETE FROM alerts WHERE rowid IN (SELECT rowid FROM alerts WHERE done_at IS NOT NULL AND done_at < ? LIMIT ?)`, before, pruneBatch)
+		})
+		out.Alerts += n
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// pruneTrap deletes one trap's bites older than its newest keep. Bites are
+// ordered as ListBites orders them, so the ones kept are the ones listed.
+func (s *SQLite) pruneTrap(ctx context.Context, trapID string, keep int) (int64, error) {
+	return s.deleteInBatches(ctx, func(tx *sql.Tx) (sql.Result, error) {
+		// The cutoff is found again in every batch, inside the same
+		// transaction as the delete, so bites that arrived since are counted.
+		var at, rowid int64
+		err := tx.QueryRowContext(ctx, `SELECT at, rowid FROM bites WHERE trap_id=? ORDER BY at DESC, rowid DESC LIMIT 1 OFFSET ?`, trapID, keep).Scan(&at, &rowid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return tx.ExecContext(ctx, `DELETE FROM bites WHERE rowid IN (SELECT rowid FROM bites WHERE trap_id=? AND (at < ? OR (at = ? AND rowid <= ?)) LIMIT ?)`,
+			trapID, at, at, rowid, pruneBatch)
+	})
+}
+
+// deleteInBatches runs del in its own transaction until it deletes fewer
+// than a whole batch, and returns the rows deleted. del returns a nil result
+// when there is nothing left to delete.
+func (s *SQLite) deleteInBatches(ctx context.Context, del func(*sql.Tx) (sql.Result, error)) (int64, error) {
+	var total int64
+	for {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return total, err
+		}
+		res, err := del(tx)
+		if err != nil {
+			tx.Rollback()
+			return total, err
+		}
+		var n int64
+		if res != nil {
+			n, _ = res.RowsAffected()
+		}
+		if err := tx.Commit(); err != nil {
+			return total, err
+		}
+		total += n
+		if n < int64(pruneBatch) {
+			return total, nil
+		}
+	}
 }

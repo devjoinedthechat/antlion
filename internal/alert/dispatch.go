@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,8 +64,11 @@ func Verify(secret, header string, body []byte, now time.Time, tolerance time.Du
 }
 
 // NewClient returns the HTTP client alerts are sent with. With blockPrivate
-// set it refuses to connect to loopback, private and link-local addresses, so
-// a sink URL cannot be used to reach the server's own network.
+// set it refuses to connect to any address that is not on the public
+// internet, so a sink URL cannot be used to reach the server's own network.
+// The check runs on the address actually dialled, after the host name was
+// resolved, so a public name that resolves to a private address is refused
+// too.
 func NewClient(blockPrivate bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	if blockPrivate {
@@ -73,8 +77,7 @@ func NewClient(blockPrivate bool) *http.Client {
 			if err != nil {
 				return err
 			}
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+			if ip, err := netip.ParseAddr(host); err != nil || Blocked(ip) {
 				return fmt.Errorf("refusing to send an alert to non-public address %s", host)
 			}
 			return nil
@@ -123,21 +126,42 @@ func Send(ctx context.Context, client *http.Client, sink domain.Sink, payload []
 	return nil
 }
 
+// slackText writes an alert as a Slack message. Much of an alert is chosen
+// by whoever touched the trap, so every value is escaped the way Slack asks:
+// otherwise a session named "<!channel>" would ping a whole channel and a
+// "<https://…|Rotate key now>" would show as a link of the visitor's choosing.
 func slackText(p Payload) string {
 	var sb strings.Builder
-	sb.WriteString(":rotating_light: *antlion* " + p.Summary + "\n")
-	fmt.Fprintf(&sb, "• trap: `%s` (%s)\n", p.Trap.Name, p.Trap.Kind)
+	sb.WriteString(":rotating_light: *antlion* " + slackEscape(oneLine(p.Summary)) + "\n")
+	fmt.Fprintf(&sb, "• trap: %s (%s)\n", slackCode(p.Trap.Name), slackEscape(oneLine(string(p.Trap.Kind))))
 	fmt.Fprintf(&sb, "• when: %s\n", p.Bite.At.UTC().Format(time.RFC3339))
 	if p.Bite.UserAgent != "" {
-		fmt.Fprintf(&sb, "• user agent: `%s`\n", p.Bite.UserAgent)
+		fmt.Fprintf(&sb, "• user agent: %s\n", slackCode(p.Bite.UserAgent))
 	}
 	if p.Bite.DNSName != "" {
-		fmt.Fprintf(&sb, "• name: `%s` %s\n", p.Bite.DNSName, p.Bite.DNSType)
+		fmt.Fprintf(&sb, "• name: %s %s\n", slackCode(p.Bite.DNSName), slackEscape(oneLine(p.Bite.DNSType)))
 	}
+	if p.Suppressed > 0 {
+		fmt.Fprintf(&sb, "• held back: %d earlier alerts for this trap, over the per-trap alert limit\n", p.Suppressed)
+	}
+	// The note is written by whoever holds the management key, and may
+	// mention a person on purpose, so it goes out as written.
 	if p.Trap.Note != "" {
 		fmt.Fprintf(&sb, "• note: %s\n", p.Trap.Note)
 	}
 	return sb.String()
+}
+
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// slackEscape makes text safe to put in a Slack message.
+func slackEscape(s string) string { return slackEscaper.Replace(s) }
+
+// slackCode puts a visitor-chosen value in a code span on one line. Slack
+// has no way to escape a backtick, so one inside the value would end the span
+// early: it is swapped for a plain quote.
+func slackCode(s string) string {
+	return "`" + slackEscape(strings.ReplaceAll(oneLine(s), "`", "'")) + "`"
 }
 
 // Dispatcher drains the alert outbox.

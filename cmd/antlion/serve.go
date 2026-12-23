@@ -36,6 +36,9 @@ type serveConfig struct {
 	trustedProxies                           string
 	mazeDelay                                time.Duration
 	blockPrivateSinks                        bool
+	maxBitesPerTrap, keepAlertsDays          int
+	maxAlertsPerTrap                         int
+	collectorHealthPath                      string
 }
 
 func serve(ctx context.Context, args []string) error {
@@ -53,8 +56,21 @@ func serve(ctx context.Context, args []string) error {
 	fs.StringVar(&c.trustedProxies, "trusted-proxies", env("ANTLION_TRUSTED_PROXIES", ""), "comma-separated networks whose X-Forwarded-For is believed")
 	fs.DurationVar(&c.mazeDelay, "maze-delay", 400*time.Millisecond, "pause between lines of a maze page")
 	fs.BoolVar(&c.blockPrivateSinks, "block-private-sinks", env("ANTLION_BLOCK_PRIVATE_SINKS", "") == "1", "refuse alert destinations on private addresses (set this when others can add sinks)")
+	fs.IntVar(&c.maxBitesPerTrap, "max-bites-per-trap", envInt("ANTLION_MAX_BITES_PER_TRAP", 10000), "newest bites kept for each trap; older ones are deleted (0 keeps all)")
+	fs.IntVar(&c.keepAlertsDays, "keep-alerts-days", envInt("ANTLION_KEEP_ALERTS_DAYS", 30), "days a delivered or given-up alert is kept (0 keeps all)")
+	fs.IntVar(&c.maxAlertsPerTrap, "max-alerts-per-trap", envInt("ANTLION_MAX_ALERTS_PER_TRAP", 10), "alerts one trap may send a minute; the rest are counted in the next one")
+	fs.StringVar(&c.collectorHealthPath, "collector-health-path", env("ANTLION_COLLECTOR_HEALTH_PATH", ""), "path on the collector that answers ok, for a load balancer (off when empty; /healthz on the management listener always works)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if c.maxBitesPerTrap < 0 || c.keepAlertsDays < 0 {
+		return errors.New("--max-bites-per-trap and --keep-alerts-days cannot be negative")
+	}
+	if c.maxAlertsPerTrap < 1 {
+		return errors.New("--max-alerts-per-trap must be at least 1")
+	}
+	if p := c.collectorHealthPath; p != "" && (!strings.HasPrefix(p, "/") || p == "/") {
+		return fmt.Errorf("--collector-health-path %q must be a path such as /lb-check-7f2", p)
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
@@ -100,7 +116,7 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	if created {
-		fmt.Fprintf(os.Stderr, "\n  First start. Your API key, shown this once:\n\n      %s\n\n  Sign in at http://%s and set ANTLION_KEY for the command line.\n\n", key, c.manageAddr)
+		fmt.Fprint(os.Stderr, firstKeyMessage(key, c.manageAddr, c.db, isTerminal(os.Stderr)))
 	}
 	cookieKey, err := cookieKey(ctx, st)
 	if err != nil {
@@ -108,12 +124,13 @@ func serve(ctx context.Context, args []string) error {
 	}
 
 	now := func() time.Time { return time.Now().UTC() }
-	pipe := &collector.Pipeline{Store: st, Log: log, Now: now}
-	col := &collector.HTTP{Pipeline: pipe, Maze: collector.NewMaze(c.mazeDelay, 64), Endpoints: ep, TrustedProxies: proxies}
-	svc := &api.Service{Store: st, Endpoints: ep, Client: alert.NewClient(c.blockPrivateSinks), Now: now, Log: log}
+	pipe := &collector.Pipeline{Store: st, Log: log, Now: now, MaxAlertsPerTrap: c.maxAlertsPerTrap}
+	col := &collector.HTTP{Pipeline: pipe, Maze: collector.NewMaze(c.mazeDelay, 64), Endpoints: ep, TrustedProxies: proxies, HealthPath: c.collectorHealthPath}
+	svc := &api.Service{Store: st, Endpoints: ep, Client: alert.NewClient(c.blockPrivateSinks), Now: now, Log: log, Drops: pipe}
 	disp := &alert.Dispatcher{Store: st, Client: svc.Client, Log: log, Now: now}
 
 	manage := http.NewServeMux()
+	manage.HandleFunc("GET /healthz", health(st))
 	manage.Handle("/v1/", svc.Handler())
 	manage.Handle("/", ui.New(svc, cookieKey).Handler())
 
@@ -128,6 +145,8 @@ func serve(ctx context.Context, args []string) error {
 	go func() { errc <- listen("collector", collectorSrv) }()
 	go func() { errc <- listen("management", manageSrv) }()
 	go disp.Run(ctx)
+	retention := store.Retention{MaxBitesPerTrap: c.maxBitesPerTrap, KeepAlerts: time.Duration(c.keepAlertsDays) * 24 * time.Hour}
+	go keepTidy(ctx, st, retention, pruneEvery, log, now)
 	if c.dnsAddr != "" {
 		d := &collector.DNS{Pipeline: pipe, Zones: ep.DNSZones, A: net.ParseIP(c.dnsA), AAAA: net.ParseIP(c.dnsAAAA), NS: c.dnsNS}
 		go func() {

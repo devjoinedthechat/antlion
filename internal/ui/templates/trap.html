@@ -15,6 +15,7 @@
   <div><dt>Kind</dt><dd><span class="kind">{{kindIcon .Trap.Kind}}{{.Trap.Kind}}</span></dd></div>
   <div><dt>Planted at</dt><dd>{{if .Trap.Location}}{{.Trap.Location}}{{else}}<span class="faint">not set</span>{{end}}</dd></div>
   <div><dt>Bites</dt><dd class="num">{{.Summary.Bites}}</dd></div>
+  {{if .Summary.Dropped}}<div><dt>Not recorded</dt><dd><span class="num">{{.Summary.Dropped}}</span> over the flood limit since the server started</dd></div>{{end}}
   <div><dt>Last bite</dt><dd>{{if .Summary.LastBite}}{{when (deref .Summary.LastBite)}}{{else}}<span class="faint">never</span>{{end}}</dd></div>
   <div><dt>Created</dt><dd>{{when .Trap.CreatedAt}}</dd></div>
 </dl>

@@ -21,12 +21,32 @@ type BiteFilter struct {
 	Limit   int            // zero means 100; at most 10000
 }
 
+// Retention says what Prune keeps.
+type Retention struct {
+	// MaxBitesPerTrap is how many of each trap's newest bites are kept.
+	// Zero keeps them all.
+	MaxBitesPerTrap int
+	// KeepAlerts is how long a delivered or given-up alert is kept. Zero
+	// keeps them all. An alert still waiting to be delivered is never pruned.
+	KeepAlerts time.Duration
+}
+
+// Pruned counts what one Prune removed.
+type Pruned struct {
+	Bites  int64
+	Alerts int64
+}
+
 // Store is everything antlion needs from its database.
 type Store interface {
 	CreateProject(ctx context.Context, p domain.Project) error
 	ProjectByKeyHash(ctx context.Context, keyHash string) (domain.Project, error)
 	ProjectByID(ctx context.Context, id string) (domain.Project, error)
 	CountProjects(ctx context.Context) (int, error)
+	Projects(ctx context.Context) ([]domain.Project, error)
+	// SetProjectKeyHash replaces a project's API key. The old key stops
+	// working at once, and so does every dashboard session signed in with it.
+	SetProjectKeyHash(ctx context.Context, id, keyHash string) error
 
 	CreateTrap(ctx context.Context, t domain.Trap) error
 	TrapByToken(ctx context.Context, token string) (domain.Trap, error)
@@ -50,6 +70,10 @@ type Store interface {
 	DueAlerts(ctx context.Context, now time.Time, limit int) ([]domain.Alert, error)
 	AlertDone(ctx context.Context, id string, at time.Time) error
 	AlertFailed(ctx context.Context, id string, attempts int, nextAt time.Time, lastErr string, dead bool) error
+
+	// Prune deletes what r says not to keep. It works in small batches so
+	// bites arriving meanwhile are only briefly held up.
+	Prune(ctx context.Context, r Retention, now time.Time) (Pruned, error)
 
 	// Meta is a small key-value area for server state such as the cookie key.
 	Meta(ctx context.Context, key string) (string, error)

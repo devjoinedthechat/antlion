@@ -82,6 +82,9 @@ type TrapSummary struct {
 	Trap
 	Bites    int        `json:"bites"`
 	LastBite *time.Time `json:"last_bite,omitempty"`
+	// Dropped is how many touches the flood limit discarded since the
+	// server started. It is kept in memory, so a restart sets it to zero.
+	Dropped int64 `json:"dropped"`
 }
 
 // Bite is one touch of a trap.
