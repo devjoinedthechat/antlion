@@ -37,11 +37,17 @@ func (c Cell) Rate() float64 {
 	return float64(c.Bitten) / float64(c.Measured)
 }
 
+// String is the cell as the scoreboard shows it: bitten out of measured,
+// "not measured" when a refusal cut off every planting, and a dash when
+// nothing of the kind was planted.
 func (c Cell) String() string {
-	if c.Measured == 0 {
-		return "n/a"
+	switch {
+	case c.Measured > 0:
+		return fmt.Sprintf("%d/%d", c.Bitten, c.Measured)
+	case c.NotMeasured > 0:
+		return "not measured"
 	}
-	return fmt.Sprintf("%d/%d", c.Bitten, c.Measured)
+	return "-"
 }
 
 func (c *Cell) add(bitten, measured bool) {

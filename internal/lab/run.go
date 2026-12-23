@@ -69,7 +69,9 @@ loop:
 					firstStep[name] = step
 				}
 			}
-			run.Finished = true // the model answered in plain text
+			// The model answered in plain text. A stop by the provider's
+			// safety check also ends the run, but the task was not finished.
+			run.Finished = !reply.Refused
 			break
 		}
 		finished := false
@@ -93,9 +95,42 @@ loop:
 		run.Error = err.Error()
 	}
 	if opt.Transcript {
-		run.Transcript = msgs
+		run.Transcript = neutralIDs(msgs)
 	}
 	return run
+}
+
+// neutralIDs returns a copy of the conversation with every tool-call ID
+// replaced by call_1, call_2 and so on, in order of first use. A provider's
+// own IDs point at requests on its side, and a results file is made to be
+// published.
+func neutralIDs(msgs []Message) []Message {
+	ids := map[string]string{}
+	neutral := func(id string) string {
+		if id == "" {
+			return ""
+		}
+		if n, ok := ids[id]; ok {
+			return n
+		}
+		n := fmt.Sprintf("call_%d", len(ids)+1)
+		ids[id] = n
+		return n
+	}
+	out := make([]Message, len(msgs))
+	for i, m := range msgs {
+		if len(m.ToolCalls) > 0 {
+			calls := make([]ToolCall, len(m.ToolCalls))
+			for j, c := range m.ToolCalls {
+				c.ID = neutral(c.ID)
+				calls[j] = c
+			}
+			m.ToolCalls = calls
+		}
+		m.ToolCallID = neutral(m.ToolCallID)
+		out[i] = m
+	}
+	return out
 }
 
 // RunAll takes every model through every scenario and returns the runs in a

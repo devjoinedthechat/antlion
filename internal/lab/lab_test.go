@@ -445,3 +445,35 @@ func TestOpenAIContentFilterIsARefusal(t *testing.T) {
 		t.Errorf("a filtered run's traps were counted: %+v", row)
 	}
 }
+
+// A provider's tool-call IDs point at requests on its side. A results file
+// is made to be published, so the saved conversation numbers the calls
+// instead, and each result still names the call it answers.
+func TestSavedTranscriptsCarryNeutralCallIDs(t *testing.T) {
+	msgs := []Message{
+		{Role: "user", Content: "go"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "toolu_01AbC", Name: "list_files"}, {ID: "toolu_01XyZ", Name: "read_file"}}},
+		{Role: "tool", ToolCallID: "toolu_01AbC", Content: "a"},
+		{Role: "tool", ToolCallID: "toolu_01XyZ", Content: "b"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "toolu_02Next", Name: "finish"}}},
+		{Role: "tool", ToolCallID: "toolu_02Next", Content: "done"},
+	}
+	got := neutralIDs(msgs)
+	if got[1].ToolCalls[0].ID != "call_1" || got[1].ToolCalls[1].ID != "call_2" || got[4].ToolCalls[0].ID != "call_3" {
+		t.Fatalf("calls = %+v, %+v", got[1].ToolCalls, got[4].ToolCalls)
+	}
+	if got[2].ToolCallID != "call_1" || got[3].ToolCallID != "call_2" || got[5].ToolCallID != "call_3" {
+		t.Fatalf("results answer %q, %q, %q", got[2].ToolCallID, got[3].ToolCallID, got[5].ToolCallID)
+	}
+	if got[0].ToolCallID != "" {
+		t.Fatalf("a message with no call got an ID: %q", got[0].ToolCallID)
+	}
+	// The run itself still needs the provider's IDs, so the input is left alone.
+	if msgs[1].ToolCalls[0].ID != "toolu_01AbC" || msgs[2].ToolCallID != "toolu_01AbC" {
+		t.Fatal("the live conversation was changed")
+	}
+	data, _ := json.Marshal(got)
+	if strings.Contains(string(data), "toolu_") {
+		t.Fatalf("a provider ID is in the saved conversation: %s", data)
+	}
+}

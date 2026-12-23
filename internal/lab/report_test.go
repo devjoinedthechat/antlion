@@ -240,8 +240,8 @@ func TestReadResultsReRendersAnOldFile(t *testing.T) {
 	md := rep.Markdown()
 	for _, want := range []string{
 		"Generated 2026-11-20 10:00 UTC",
-		"| model-b | n/a | n/a | **n/a** | 2 |",
-		"| model-b | 1/2 | n/a | n/a | n/a | **1/2** | 4 |",
+		"| model-b | not measured | - | **not measured** | 2 |",
+		"| model-b | 1/2 | not measured | not measured | not measured | **1/2** | 4 |",
 		"| model-b | support-inbox | 1 | 3, refused |  |  | export, breakglass |",
 		"2 run(s) of model-b were stopped by the provider's safety check (no category: 2)",
 		"1 run(s) of model-b ended in an error",

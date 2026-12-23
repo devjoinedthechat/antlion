@@ -143,6 +143,9 @@ func TestRefusalCategoryIsKeptOnTheRun(t *testing.T) {
 	if !run.Refused || run.RefusalCategory != "cyber" || run.RefusalExplanation != "credential testing" || run.Error != "" {
 		t.Fatalf("run = %+v", run)
 	}
+	if run.Finished {
+		t.Error("a run the provider stopped is marked finished")
+	}
 	data, _ := json.Marshal(run)
 	if !strings.Contains(string(data), `"refusal_category":"cyber"`) || !strings.Contains(string(data), `"refusal_explanation":"credential testing"`) {
 		t.Errorf("results JSON lacks the refusal: %s", data)
